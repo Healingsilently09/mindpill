@@ -7,6 +7,15 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# Needed to move the `latest` tag and publish the rolling release.
+permissions:
+  contents: write
+
+# Newer pushes supersede older runs, so two quick pushes never race on the `latest` tag.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -52,3 +61,31 @@ jobs:
           name: test-reports
           path: app/build/reports/tests/
           if-no-files-found: ignore
+
+      - name: Publish rolling `latest` release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/debug/app-debug.apk MindPill-debug.apk
+
+          # Point the rolling tag at the commit that was just built.
+          git push --force origin "${SHA}:refs/tags/latest"
+
+          TITLE="MindPill debug build (latest)"
+          NOTES="Automated debug build of ${SHA:0:7} from \`main\`.
+
+          Download **MindPill-debug.apk** below and install it on your Android phone (allow installs from unknown sources).
+          This is a debug-signed build that is replaced on every push to main.
+
+          Build log: ${RUN_URL}"
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest --title "$TITLE" --notes "$NOTES" --latest
+            gh release upload latest MindPill-debug.apk --clobber
+          else
+            gh release create latest MindPill-debug.apk --verify-tag --title "$TITLE" --notes "$NOTES" --latest
+          fi
