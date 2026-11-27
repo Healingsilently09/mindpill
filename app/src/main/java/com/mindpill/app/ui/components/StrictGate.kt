@@ -91,7 +91,8 @@ fun BreathingGateDialog(title: String, seconds: Int, onUnlock: () -> Unit, onCan
 
     val gold = MindColors.Gold
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(dismissOnClickOutside = false)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = Color.Transparent, modifier = Modifier.glass(RoundedCornerShape(28.dp), strong = true)) {
+      GlassDialogContent {
+        Surface(shape = RoundedCornerShape(28.dp), color = Color.Transparent, modifier = Modifier.glass(RoundedCornerShape(28.dp), strong = true, elevation = 24.dp)) {
             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("STRICT LOCK", style = MaterialTheme.typography.labelSmall, color = MindColors.Accent)
                 Spacer(Modifier.height(6.dp))
@@ -131,5 +132,6 @@ fun BreathingGateDialog(title: String, seconds: Int, onUnlock: () -> Unit, onCan
                 }
             }
         }
+      }
     }
 }

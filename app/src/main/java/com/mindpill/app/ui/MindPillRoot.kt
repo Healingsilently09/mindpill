@@ -16,6 +16,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,7 +65,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mindpill.app.appContainer
 import com.mindpill.app.ui.components.GlassBackground
+import com.mindpill.app.ui.components.GlassBlur
+import com.mindpill.app.ui.components.GlassLayer
+import com.mindpill.app.ui.components.LocalGlassBlur
+import com.mindpill.app.ui.components.fluidPress
 import com.mindpill.app.ui.components.glass
+import com.mindpill.app.ui.components.glassSource
+import com.mindpill.app.ui.components.rememberBlurAvailable
+import com.mindpill.app.ui.components.transitionBlur
+import dev.chrisbanes.haze.HazeState
 import com.mindpill.app.ui.screens.BattleScreen
 import com.mindpill.app.ui.screens.BlocksScreen
 import com.mindpill.app.ui.screens.OnboardingScreen
@@ -90,13 +101,18 @@ fun MindPillRoot() {
     val systemDark = isSystemInDarkTheme()
     val dark = settings?.themeMode?.isDark(systemDark) ?: systemDark
 
+    val blurAvailable = rememberBlurAvailable()
+    val hazeState = remember { HazeState() }
+
     SystemBarsFor(dark)
     MindPillTheme(dark = dark) {
+      CompositionLocalProvider(LocalGlassBlur provides GlassBlur(hazeState, blurAvailable)) {
         GlassBackground {
             val loaded = settings ?: return@GlassBackground
             val start = remember { if (loaded.onboardingDone) Tab.TODAY.route else ONBOARDING }
             AppNavigation(start)
         }
+      }
     }
 }
 
@@ -144,26 +160,27 @@ private fun AppNavigation(start: String) {
         NavHost(
             nav,
             startDestination = start,
-            modifier = Modifier.padding(padding),
+            // Screen content is the middle blur layer: the nav bar above blurs it live.
+            modifier = Modifier.padding(padding).glassSource(GlassLayer.CONTENT),
             enterTransition = tabEnter,
             exitTransition = tabExit,
             popEnterTransition = tabEnter,
             popExitTransition = tabExit,
         ) {
-            composable(Tab.TODAY.route) { TodayScreen(onSettings = openSettings, onSetup = { nav.navigate(ONBOARDING) }) }
-            composable(Tab.BLOCKS.route) { BlocksScreen(onSettings = openSettings) }
-            composable(Tab.BATTLE.route) { BattleScreen(onSettings = openSettings) }
-            composable(Tab.PROGRESS.route) { ProgressScreen(onSettings = openSettings) }
+            composable(Tab.TODAY.route) { Box(transitionBlur()) { TodayScreen(onSettings = openSettings, onSetup = { nav.navigate(ONBOARDING) }) } }
+            composable(Tab.BLOCKS.route) { Box(transitionBlur()) { BlocksScreen(onSettings = openSettings) } }
+            composable(Tab.BATTLE.route) { Box(transitionBlur()) { BattleScreen(onSettings = openSettings) } }
+            composable(Tab.PROGRESS.route) { Box(transitionBlur()) { ProgressScreen(onSettings = openSettings) } }
             composable(SETTINGS, enterTransition = pushEnter, popExitTransition = pushPopExit) {
-                SettingsScreen(onBack = { nav.popBackStack() }, onRunWizard = { nav.navigate(ONBOARDING) })
+                Box(transitionBlur()) { SettingsScreen(onBack = { nav.popBackStack() }, onRunWizard = { nav.navigate(ONBOARDING) }) }
             }
             composable(ONBOARDING, enterTransition = pushEnter, popExitTransition = pushPopExit) {
-                OnboardingScreen(onDone = {
+                Box(transitionBlur()) { OnboardingScreen(onDone = {
                     nav.navigate(Tab.TODAY.route) {
                         popUpTo(nav.graph.id) { inclusive = true }
                         launchSingleTop = true
                     }
-                })
+                }) }
             }
         }
     }
@@ -178,7 +195,7 @@ private fun GlassNavBar(nav: NavHostController, route: String?) {
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .fillMaxWidth()
             .height(68.dp)
-            .glass(RoundedCornerShape(28.dp), strong = true)
+            .glass(RoundedCornerShape(28.dp), strong = true, elevation = 18.dp)
             .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
@@ -202,11 +219,13 @@ private fun NavItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: ()
     val indicator by animateFloatAsState(if (selected) 1f else 0f, MindMotion.bouncy(0.001f), label = "indicator")
     val iconTint by animateColorAsState(if (selected) p.OnAmber else p.TextSecondary, MindMotion.quick(), label = "tint")
     val labelColor by animateColorAsState(if (selected) p.Accent else p.TextSecondary, MindMotion.quick(), label = "label")
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier
             .fillMaxHeight()
+            .fluidPress(interaction)
             .clip(RoundedCornerShape(22.dp))
-            .selectable(selected = selected, onClick = onClick, role = Role.Tab),
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab, interactionSource = interaction, indication = ripple()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

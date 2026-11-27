@@ -205,8 +205,11 @@ fun TimePickerDialog(title: String, initialMinute: Int, onDismiss: () -> Unit, o
     val state = rememberTimePickerState(initialHour = initialMinute / 60, initialMinute = initialMinute % 60, is24Hour = false)
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MindColors.Dialog,
-        title = { Text(title) },
+        containerColor = MindColors.GlassStrong,
+        title = {
+            DialogBackdropBlur()
+            Text(title)
+        },
         text = { TimePicker(state = state) },
         confirmButton = { TextButton(onClick = { onConfirm(state.hour * 60 + state.minute) }) { Text("Set") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
@@ -224,8 +227,11 @@ private fun AddScheduleDialog(onDismiss: () -> Unit, onAdd: (String, TimeWindow,
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MindColors.Dialog,
-        title = { Text("New focus schedule") },
+        containerColor = MindColors.GlassStrong,
+        title = {
+            DialogBackdropBlur()
+            Text("New focus schedule")
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it.take(32) }, label = { Text("Name") }, singleLine = true)

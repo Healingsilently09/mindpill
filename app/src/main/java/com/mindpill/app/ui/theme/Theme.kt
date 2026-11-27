@@ -25,6 +25,10 @@ import com.mindpill.app.domain.UsageStatus
  * MindPill's colour system. Day and Night share the same roles so every screen reads the
  * current palette through [MindColors] and switches themes without code changes.
  *
+ * Glass opacity mirrors the floating pill: *BlurTint* is the tint laid over live-blurred content
+ * (pill: 36–45% obsidian), *GlassTop/GlassBottom* are the denser fallback when blur is
+ * unavailable (pill: 85–92%).
+ *
  * Naming: *Amber* and *Gold* are brand fills (rings, bars, switches, indicators); *Accent* is
  * the readable brand colour for text and icons; *Glass…* colours build the frosted surfaces.
  */
@@ -38,6 +42,9 @@ data class MindPalette(
     val GlassTop: Color,
     val GlassBottom: Color,
     val GlassStrong: Color,
+    val BlurTint: Color,
+    val BlurTintStrong: Color,
+    val Shadow: Color,
     val GlassSheen: Color,
     val GlassRimTop: Color,
     val GlassRimBottom: Color,
@@ -68,6 +75,9 @@ data class MindPalette(
 
     /** The colour a regular glass card actually shows over the plain background (used for contrast checks). */
     val GlassOnBackground: Color get() = GlassBottom.compositeOver(Background)
+
+    /** A blurred glass card over the (blurred, near-uniform) backdrop. */
+    val BlurGlassOnBackground: Color get() = BlurTint.compositeOver(Background)
 }
 
 val NightPalette = MindPalette(
@@ -76,9 +86,12 @@ val NightPalette = MindPalette(
     OrbAmber = Color(0xFFF3B768).copy(alpha = 0.16f),
     OrbRose = Color(0xFFE86F5A).copy(alpha = 0.10f),
     OrbViolet = Color(0xFF6F5BD6).copy(alpha = 0.12f),
-    GlassTop = Color(0xFF2C2822).copy(alpha = 0.62f),
-    GlassBottom = Color(0xFF1A1815).copy(alpha = 0.72f),
-    GlassStrong = Color(0xFF1C1A16).copy(alpha = 0.94f),
+    GlassTop = Color(0xFF2A2520).copy(alpha = 0.85f),
+    GlassBottom = Color(0xFF141210).copy(alpha = 0.92f),
+    GlassStrong = Color(0xFF1C1A16).copy(alpha = 0.95f),
+    BlurTint = Color(0xFF221E19).copy(alpha = 0.42f),
+    BlurTintStrong = Color(0xFF1C1915).copy(alpha = 0.66f),
+    Shadow = Color.Black.copy(alpha = 0.55f),
     GlassSheen = Color.White.copy(alpha = 0.05f),
     GlassRimTop = Color.White.copy(alpha = 0.16f),
     GlassRimBottom = Color.White.copy(alpha = 0.04f),
@@ -111,9 +124,12 @@ val DayPalette = MindPalette(
     OrbAmber = Color(0xFFF3B768).copy(alpha = 0.32f),
     OrbRose = Color(0xFFF28C7A).copy(alpha = 0.18f),
     OrbViolet = Color(0xFFA89BEF).copy(alpha = 0.20f),
-    GlassTop = Color.White.copy(alpha = 0.66f),
-    GlassBottom = Color.White.copy(alpha = 0.50f),
-    GlassStrong = Color(0xFFFFFCF7).copy(alpha = 0.94f),
+    GlassTop = Color.White.copy(alpha = 0.80f),
+    GlassBottom = Color.White.copy(alpha = 0.72f),
+    GlassStrong = Color(0xFFFFFCF7).copy(alpha = 0.95f),
+    BlurTint = Color.White.copy(alpha = 0.46f),
+    BlurTintStrong = Color(0xFFFFFCF7).copy(alpha = 0.70f),
+    Shadow = Color(0xFF5A3A10).copy(alpha = 0.22f),
     GlassSheen = Color.White.copy(alpha = 0.45f),
     GlassRimTop = Color.White.copy(alpha = 0.95f),
     GlassRimBottom = Color(0xFF1E1913).copy(alpha = 0.07f),
@@ -211,6 +227,9 @@ private fun animatedPalette(target: MindPalette): MindPalette {
             GlassTop = GlassTop.anim("glassT"),
             GlassBottom = GlassBottom.anim("glassB"),
             GlassStrong = GlassStrong.anim("glassS"),
+            BlurTint = BlurTint.anim("blurT"),
+            BlurTintStrong = BlurTintStrong.anim("blurS"),
+            Shadow = Shadow.anim("shadow"),
             GlassSheen = GlassSheen.anim("sheen"),
             GlassRimTop = GlassRimTop.anim("rimT"),
             GlassRimBottom = GlassRimBottom.anim("rimB"),

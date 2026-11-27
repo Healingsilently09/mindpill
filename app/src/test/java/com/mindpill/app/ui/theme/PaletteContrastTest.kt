@@ -26,6 +26,8 @@ class PaletteContrastTest {
         "background" to Background,
         "glass card" to GlassOnBackground,
         "glass card top" to GlassTop.compositeOver(Background),
+        "blurred glass card" to BlurGlassOnBackground,
+        "blurred strong glass" to BlurTintStrong.compositeOver(Background),
         "strong glass" to GlassStrong.compositeOver(Background),
         "dialog" to Dialog,
     )

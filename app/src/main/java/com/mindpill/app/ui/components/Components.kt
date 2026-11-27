@@ -45,6 +45,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,7 +110,12 @@ fun ScreenHeader(title: String, subtitle: String? = null, onSettings: (() -> Uni
             }
         }
         if (onSettings != null) {
-            IconButton(onClick = onSettings, modifier = Modifier.glass(CircleShape)) {
+            val interaction = remember { MutableInteractionSource() }
+            IconButton(
+                onClick = onSettings,
+                interactionSource = interaction,
+                modifier = Modifier.fluidPress(interaction).glass(CircleShape, elevation = 4.dp),
+            ) {
                 Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = MindColors.Accent)
             }
         }
