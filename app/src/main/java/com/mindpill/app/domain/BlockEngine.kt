@@ -28,6 +28,7 @@ enum class BlockReason(val title: String) {
     SCHEDULE("Focus Schedule"),
     LIMIT("Daily Limit"),
     COOLDOWN("Cooldown"),
+    LONG_VIDEO("Deep-dive Limit"),
 }
 
 data class BlockDecision(

@@ -41,6 +41,12 @@ interface WatchSegmentDao {
 
     @Query("SELECT * FROM watch_segments WHERE epochDay BETWEEN :from AND :to")
     fun observeBetween(from: Long, to: Long): Flow<List<WatchSegmentEntity>>
+
+    @Query("SELECT COALESCE(SUM(durationMs), 0) FROM watch_segments WHERE epochDay = :day AND kind = :kind")
+    fun observeTotal(day: Long, kind: String): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(durationMs), 0) FROM watch_segments WHERE epochDay = :day AND kind = :kind")
+    suspend fun total(day: Long, kind: String): Long
 }
 
 @Dao

@@ -47,6 +47,18 @@ class BlockOverlayController(private val service: AccessibilityService) {
         )
     }
 
+    fun showLongVideoBlock(decision: BlockDecision) {
+        val until = decision.until?.let { "until ${it.format(TIME_FORMAT)}" }
+        show(
+            tag = "${decision.reason?.title?.uppercase() ?: "LOCKED"} · LONG VIDEOS",
+            title = "Long videos are done for today",
+            subtitle = listOfNotNull(decision.detail, until).joinToString("\n"),
+            brain = R.drawable.brain_dizzy,
+            seconds = 0,
+            button = "Go somewhere calmer",
+        )
+    }
+
     fun showShield(strictSeconds: Int) {
         show(
             tag = "BREATHE & REFOCUS",

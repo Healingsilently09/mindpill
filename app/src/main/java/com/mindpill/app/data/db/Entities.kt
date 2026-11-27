@@ -1,5 +1,6 @@
 package com.mindpill.app.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -14,7 +15,7 @@ data class ReelEventEntity(
     val platform: String,
 )
 
-/** Time spent on a Reels/Shorts surface. */
+/** Time spent watching. [kind] separates short-form feeds (Reels/Shorts) from long-form video. */
 @Entity(tableName = "watch_segments", indices = [Index("epochDay")])
 data class WatchSegmentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -22,6 +23,7 @@ data class WatchSegmentEntity(
     val epochDay: Long,
     val durationMs: Long,
     val platform: String,
+    @ColumnInfo(defaultValue = "SHORT_FORM") val kind: String = "SHORT_FORM",
 )
 
 @Entity(tableName = "schedules")

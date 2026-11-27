@@ -32,6 +32,7 @@ import com.mindpill.app.domain.StatsAggregator
 import com.mindpill.app.domain.StreakCalculator
 import com.mindpill.app.domain.TimeWindow
 import com.mindpill.app.domain.TimelineSegment
+import com.mindpill.app.domain.WatchKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -88,6 +89,9 @@ data class TodayState(
     val decision: BlockDecision = BlockDecision.Open,
 )
 
+/** Today's deep-dive (long-form video) time against its separate limit. */
+data class LongVideoToday(val watchedMs: Long = 0, val limitEnabled: Boolean = false, val limitMinutes: Int = 60)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class TodayViewModel(private val c: AppContainer) : ViewModel() {
     private val clock = clockFlow()
@@ -107,6 +111,12 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
             decision = BlockEngine.evaluate(s.blockConfig(schedules).copy(cooldownEnabled = false), now.atZone(ZoneId.systemDefault()), count),
         )
     }.stateIn(this, TodayState())
+
+    val longVideo: StateFlow<LongVideoToday> = combine(
+        dateFlow().flatMapLatest { c.usage.observeWatchTotal(it, WatchKind.LONG_FORM) },
+        c.settings.settings,
+    ) { ms, s -> LongVideoToday(ms, s.longVideoLimitEnabled, s.longVideoLimitMinutes) }
+        .stateIn(this, LongVideoToday())
 
     fun setManualLock(on: Boolean) = viewModelScope.launch { c.settings.setManualLock(on) }
 }
@@ -230,6 +240,7 @@ data class ProgressState(
     val highlight: Int = -1,
     val totalReels: Int = 0,
     val watchMs: Long = 0,
+    val longWatchMs: Long = 0,
     val byPlatform: Map<Platform, Int> = emptyMap(),
     val watchByPlatform: Map<Platform, Long> = emptyMap(),
     val week: List<Pair<LocalDate, DayResult>> = emptyList(),
@@ -277,9 +288,10 @@ class ProgressViewModel(private val c: AppContainer) : ViewModel() {
             bars = bars,
             highlight = highlight,
             totalReels = reels.size,
-            watchMs = watch.sumOf { it.durationMs },
+            watchMs = watch.filter { it.kind == WatchKind.SHORT_FORM }.sumOf { it.durationMs },
+            longWatchMs = watch.filter { it.kind == WatchKind.LONG_FORM }.sumOf { it.durationMs },
             byPlatform = StatsAggregator.byPlatform(reels),
-            watchByPlatform = StatsAggregator.watchByPlatform(watch),
+            watchByPlatform = StatsAggregator.watchByPlatform(watch.filter { it.kind == WatchKind.SHORT_FORM }),
             week = StreakCalculator.weekOf(a).let { days ->
                 val results = StreakCalculator.weekResults(a, totals, s.dailyLimit, today, s.firstDay(today))
                 days.zip(results)
@@ -317,6 +329,8 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun setShieldStrict(v: Boolean) = viewModelScope.launch { c.settings.setShieldStrict(v) }
     fun setOnboardingDone(v: Boolean) = viewModelScope.launch { c.settings.setOnboardingDone(v) }
     fun setThemeMode(v: ThemeMode) = viewModelScope.launch { c.settings.setThemeMode(v) }
+    fun setLongVideoLimit(on: Boolean) = viewModelScope.launch { c.settings.setLongVideoLimit(on) }
+    fun setLongVideoMinutes(v: Int) = viewModelScope.launch { c.settings.setLongVideoMinutes(v) }
 
     /** Returns false when the keyword is empty after normalisation. */
     fun addKeyword(raw: String): Boolean {

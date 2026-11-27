@@ -42,6 +42,8 @@ class SettingsRepository(context: Context) {
         val onboardingDone = booleanPreferencesKey("onboarding_done")
         val firstUseDay = longPreferencesKey("first_use_day")
         val themeMode = stringPreferencesKey("theme_mode")
+        val longLimit = booleanPreferencesKey("long_video_limit")
+        val longMinutes = intPreferencesKey("long_video_minutes")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -65,6 +67,8 @@ class SettingsRepository(context: Context) {
             shieldDomains = p[Keys.shieldDomains] ?: d.shieldDomains,
             onboardingDone = p[Keys.onboardingDone] ?: d.onboardingDone,
             firstUseEpochDay = p[Keys.firstUseDay] ?: d.firstUseEpochDay,
+            longVideoLimitEnabled = p[Keys.longLimit] ?: d.longVideoLimitEnabled,
+            longVideoLimitMinutes = p[Keys.longMinutes] ?: d.longVideoLimitMinutes,
             themeMode = p[Keys.themeMode]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.themeMode,
         )
     }.distinctUntilChanged()
@@ -103,4 +107,8 @@ class SettingsRepository(context: Context) {
     suspend fun setShieldDomains(v: Set<String>) = edit { it[Keys.shieldDomains] = v }
     suspend fun setOnboardingDone(v: Boolean) = edit { it[Keys.onboardingDone] = v }
     suspend fun setThemeMode(v: ThemeMode) = edit { it[Keys.themeMode] = v.name }
+    suspend fun setLongVideoLimit(v: Boolean) = edit { it[Keys.longLimit] = v }
+    suspend fun setLongVideoMinutes(v: Int) = edit {
+        it[Keys.longMinutes] = v.coerceIn(AppSettings.MIN_LONG_MINUTES, AppSettings.MAX_LONG_MINUTES)
+    }
 }

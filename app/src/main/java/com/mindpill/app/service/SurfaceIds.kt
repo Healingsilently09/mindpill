@@ -27,6 +27,11 @@ object SurfaceIds {
         Platform.YOUTUBE to listOf("reel_recycler", "reel_player_page_container"),
     )
 
+    /** YouTube's regular (long-form) player. Shorts use the reel_* ids above, which never match these. */
+    private val youtubeLongPlayers = listOf("watch_player", "player_fragment_container", "player_view")
+
+    fun longVideoPlayerIds(): List<String> = youtubeLongPlayers.map { "${Platform.YOUTUBE.packageName}:id/$it" }
+
     fun containerIds(platform: Platform): List<String> =
         reelContainers.getValue(platform).map { "${platform.packageName}:id/$it" }
 

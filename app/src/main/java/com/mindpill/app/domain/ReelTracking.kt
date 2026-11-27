@@ -56,8 +56,14 @@ class SwipeCounter(
     }
 }
 
-/** Measures time spent on a Reels/Shorts surface, emitting segments as the user leaves or on flush. */
-class WatchTimeTracker(private val maxSegmentMs: Long = 15 * 60_000L) {
+/**
+ * Measures time spent on a surface, emitting segments as the user leaves or on flush.
+ * One tracker per [kind]: short-form feeds and long-form videos are timed independently.
+ */
+class WatchTimeTracker(
+    private val maxSegmentMs: Long = 15 * 60_000L,
+    private val kind: WatchKind = WatchKind.SHORT_FORM,
+) {
     var activePlatform: Platform? = null
         private set
     private var since: Long = 0L
@@ -78,9 +84,13 @@ class WatchTimeTracker(private val maxSegmentMs: Long = 15 * 60_000L) {
         return seg
     }
 
+    /** Time in the still-open segment (not yet emitted), for live limit checks. */
+    fun openDurationMs(now: Long): Long =
+        if (activePlatform == null) 0 else (now - since).coerceIn(0, maxSegmentMs)
+
     private fun segmentUntil(now: Long): WatchSegment? {
         val p = activePlatform ?: return null
         val duration = (now - since).coerceIn(0, maxSegmentMs)
-        return if (duration > 0) WatchSegment(since, duration, p) else null
+        return if (duration > 0) WatchSegment(since, duration, p, kind) else null
     }
 }

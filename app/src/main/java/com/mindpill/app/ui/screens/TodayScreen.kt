@@ -17,7 +17,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mindpill.app.domain.MoodCalculator
+import com.mindpill.app.ui.LongVideoToday
 import com.mindpill.app.ui.TodayViewModel
+import com.mindpill.app.domain.LongVideoPolicy
+import com.mindpill.app.domain.StatsAggregator
+import com.mindpill.app.ui.theme.MindMotion
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.rounded.SmartDisplay
 import com.mindpill.app.ui.components.*
 import com.mindpill.app.ui.containerViewModel
 import com.mindpill.app.ui.theme.MindColors
@@ -32,6 +40,7 @@ private val TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a")
 fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit) {
     val vm = containerViewModel { TodayViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
+    val long by vm.longVideo.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var trackingOn by remember { mutableStateOf(true) }
     LifecycleResumeEffect(Unit) {
@@ -124,6 +133,8 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit) {
             )
         }
 
+        LongVideoCard(long)
+
         Text(
             "Private by design · works 100% offline",
             style = MaterialTheme.typography.bodySmall,
@@ -131,5 +142,48 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit) {
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
         )
+    }
+}
+
+/** Deep-dive (regular YouTube video) time today, tracked separately from the Reels & Shorts count. */
+@Composable
+private fun LongVideoCard(long: LongVideoToday) {
+    val fraction = LongVideoPolicy.fraction(long.limitMinutes, long.watchedMs)
+    val over = long.limitEnabled && fraction >= 1f
+    val color = when {
+        !long.limitEnabled -> MindColors.Accent
+        over -> MindColors.Over
+        fraction >= 0.8f -> MindColors.Caution
+        else -> MindColors.Good
+    }
+    val progress by animateFloatAsState(fraction.coerceIn(0f, 1f), MindMotion.calm(0.001f), label = "long")
+    MindCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.SmartDisplay, null, tint = MindColors.YouTube)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                SectionLabel("Long videos · deep dive", Modifier.padding(bottom = 0.dp))
+                Text(StatsAggregator.formatDuration(long.watchedMs), style = MaterialTheme.typography.headlineSmall, color = color)
+            }
+            Text(
+                when {
+                    !long.limitEnabled -> "No limit set"
+                    over -> "Limit reached"
+                    else -> "${StatsAggregator.formatDuration(LongVideoPolicy.remainingMs(long.limitMinutes, long.watchedMs))} left of ${long.limitMinutes}m"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MindColors.TextSecondary,
+            )
+        }
+        if (long.limitEnabled) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                color = color,
+                trackColor = MindColors.Track,
+                drawStopIndicator = {},
+            )
+        }
     }
 }

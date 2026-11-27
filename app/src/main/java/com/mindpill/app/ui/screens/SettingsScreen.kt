@@ -106,7 +106,7 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
 
         // Daily limit
         MindCard {
-            SectionLabel("Daily limit")
+            SectionLabel("Quick-browse limit · Reels & Shorts")
             DailyLimitPicker(
                 current = s.dailyLimit,
                 parse = vm::parseDailyLimit,
@@ -115,6 +115,29 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
                     when {
                         v > s.dailyLimit -> gate.request("Raise your daily limit to $v") { commit() }
                         v < s.dailyLimit -> commit()
+                    }
+                },
+            )
+        }
+
+        // Deep-dive limit (long-form video)
+        MindCard {
+            ToggleRow(
+                Icons.Rounded.SmartDisplay, "Deep-dive limit",
+                "Regular YouTube videos, timed separately from Shorts",
+                s.longVideoLimitEnabled,
+                { on -> if (on) vm.setLongVideoLimit(true) else gate.request("Turn off the deep-dive limit") { vm.setLongVideoLimit(false) } },
+                tint = MindColors.YouTube,
+            )
+            Spacer(Modifier.height(12.dp))
+            LongVideoMinutesPicker(
+                current = s.longVideoLimitMinutes,
+                enabled = s.longVideoLimitEnabled,
+                onApply = { v ->
+                    if (v > s.longVideoLimitMinutes && s.longVideoLimitEnabled) {
+                        gate.request("Raise your deep-dive limit to ${v}m") { vm.setLongVideoMinutes(v) }
+                    } else if (v != s.longVideoLimitMinutes) {
+                        vm.setLongVideoMinutes(v)
                     }
                 },
             )
@@ -323,4 +346,33 @@ private fun DailyLimitPicker(current: Int, parse: (String) -> Int?, onApply: (In
         keyboardActions = KeyboardActions(onDone = { submit() }),
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/** Minutes per day of long-form video: −/+ 5-minute steps and quick presets. */
+@Composable
+private fun LongVideoMinutesPicker(current: Int, enabled: Boolean, onApply: (Int) -> Unit) {
+    val step = 5
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        FilledTonalIconButton(onClick = { onApply((current - step).coerceAtLeast(AppSettings.MIN_LONG_MINUTES)) }, enabled = current > AppSettings.MIN_LONG_MINUTES) {
+            Icon(Icons.Rounded.Remove, "Five fewer minutes per day")
+        }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "${current}m",
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) MindColors.Gold else MindColors.TextMuted,
+            )
+            Text("of long videos a day", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
+        }
+        FilledTonalIconButton(onClick = { onApply((current + step).coerceAtMost(AppSettings.MAX_LONG_MINUTES)) }, enabled = current < AppSettings.MAX_LONG_MINUTES) {
+            Icon(Icons.Rounded.Add, "Five more minutes per day")
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        AppSettings.LONG_PRESETS.forEach { preset ->
+            FilterChip(selected = current == preset, onClick = { onApply(preset) }, label = { Text("${preset}m") })
+        }
+    }
 }

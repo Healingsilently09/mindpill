@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,6 +17,9 @@ import com.mindpill.app.LiveState
 import com.mindpill.app.appContainer
 import com.mindpill.app.data.settings.AppSettings
 import com.mindpill.app.domain.BlockEngine
+import com.mindpill.app.domain.LongVideoDetector
+import com.mindpill.app.domain.LongVideoPolicy
+import com.mindpill.app.domain.WatchKind
 import com.mindpill.app.domain.Platform
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.ShieldMatcher
@@ -53,6 +57,9 @@ class MindPillAccessibilityService : AccessibilityService() {
 
     private val swipeCounter = SwipeCounter()
     private val watchTracker = WatchTimeTracker()
+    private val longTracker = WatchTimeTracker(kind = WatchKind.LONG_FORM)
+    private var longVideo = false
+    private var longQuietUntil = 0L
     private var surface: Platform? = null
     private var pendingSurfaceCheck: Platform? = null
     private var lastSurfaceCheckAt = 0L
@@ -64,7 +71,10 @@ class MindPillAccessibilityService : AccessibilityService() {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) setSurface(null)
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                setSurface(null)
+                setLongVideo(false)
+            }
         }
     }
 
@@ -72,7 +82,10 @@ class MindPillAccessibilityService : AccessibilityService() {
         val p = pendingSurfaceCheck ?: return@Runnable
         pendingSurfaceCheck = null
         lastSurfaceCheckAt = SystemClock.uptimeMillis()
-        setSurface(if (isReelSurfaceVisible(p)) p else null)
+        val shorts = isReelSurfaceVisible(p)
+        setSurface(if (shorts) p else null)
+        // A YouTube screen is either Shorts (quick browse) or a regular video (deep dive), never both.
+        setLongVideo(p == Platform.YOUTUBE && !shorts && isLongVideoVisible())
     }
 
     override fun onServiceConnected() {
@@ -111,6 +124,7 @@ class MindPillAccessibilityService : AccessibilityService() {
             handleSocialEvent(event, platform)
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isTransientPackage(pkg)) {
             setSurface(null)
+            setLongVideo(false)
         }
         if (settings.shieldEnabled) handleShield(event, pkg)
     }
@@ -164,6 +178,49 @@ class MindPillAccessibilityService : AccessibilityService() {
         }
     }
 
+    // ---- YouTube long-form videos ----------------------------------------------------------
+
+    /** True when YouTube's regular player is on screen and expanded (watch page or fullscreen). */
+    private fun isLongVideoVisible(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != Platform.YOUTUBE.packageName) return false
+        val screenWidth = resources.displayMetrics.widthPixels
+        val bounds = Rect()
+        return SurfaceIds.longVideoPlayerIds().any { id ->
+            root.findAccessibilityNodeInfosByViewId(id).orEmpty().any { node ->
+                node.isVisibleToUser && run {
+                    node.getBoundsInScreen(bounds)
+                    LongVideoDetector.isExpandedPlayer(bounds.width(), screenWidth)
+                }
+            }
+        }
+    }
+
+    private fun setLongVideo(active: Boolean) {
+        if (active == longVideo) return
+        longVideo = active
+        longTracker.update(if (active) Platform.YOUTUBE else null, System.currentTimeMillis())?.let(::saveWatch)
+        if (active) enforceLongVideoLimit()
+    }
+
+    private fun enforceLongVideoLimit() {
+        val s = settings
+        if (!s.longVideoLimitEnabled) return
+        scope.launch {
+            val now = ZonedDateTime.now()
+            val saved = withContext(Dispatchers.IO) { container.usage.watchTotal(now.toLocalDate(), WatchKind.LONG_FORM) }
+            val watched = saved + longTracker.openDurationMs(System.currentTimeMillis())
+            val decision = LongVideoPolicy.evaluate(s.longVideoLimitEnabled, s.longVideoLimitMinutes, watched, now)
+            if (!decision.blocked || !longVideo) return@launch
+            if (SystemClock.uptimeMillis() < longQuietUntil || overlay.isShowing) return@launch
+            longQuietUntil = SystemClock.uptimeMillis() + BLOCK_QUIET_MS
+            // Home rather than Back: Back on a watch page only shrinks it into the still-playing miniplayer.
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            overlay.showLongVideoBlock(decision)
+            setLongVideo(false)
+        }
+    }
+
     private fun onReelCounted(platform: Platform, at: Long) {
         scope.launch {
             withContext(Dispatchers.IO) { container.usage.recordReel(platform, at) }
@@ -203,8 +260,12 @@ class MindPillAccessibilityService : AccessibilityService() {
     private fun onTick() {
         val now = System.currentTimeMillis()
         watchTracker.flush(now)?.let(::saveWatch)
+        longTracker.flush(now)?.let(::saveWatch)
         surface?.let { p ->
             if (isReelSurfaceVisible(p)) enforceBlocks(p) else setSurface(null)
+        }
+        if (longVideo) {
+            if (isLongVideoVisible()) enforceLongVideoLimit() else setLongVideo(false)
         }
         val today = LocalDate.now()
         if (today != lastDay) {
@@ -301,7 +362,8 @@ class MindPillAccessibilityService : AccessibilityService() {
         if (shutDown) return
         shutDown = true
         if (::container.isInitialized) {
-            watchTracker.update(null, System.currentTimeMillis())?.let { seg ->
+            val now = System.currentTimeMillis()
+            listOfNotNull(watchTracker.update(null, now), longTracker.update(null, now)).forEach { seg ->
                 CoroutineScope(Dispatchers.IO).launch { container.usage.recordWatch(seg) }
             }
         }

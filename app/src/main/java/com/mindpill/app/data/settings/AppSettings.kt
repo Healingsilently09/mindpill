@@ -44,6 +44,9 @@ data class AppSettings(
     val shieldDomains: Set<String> = emptySet(),
     val onboardingDone: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** Deep-dive limit: daily minutes of long-form video (regular YouTube), separate from the Reels/Shorts count. */
+    val longVideoLimitEnabled: Boolean = false,
+    val longVideoLimitMinutes: Int = 60,
     val firstUseEpochDay: Long = -1,
 ) {
     val nightWindow: TimeWindow get() = TimeWindow(nightStartMinute, nightEndMinute)
@@ -62,6 +65,10 @@ data class AppSettings(
     companion object {
         const val MIN_LIMIT = 1
         const val MAX_LIMIT = 999
+
+        const val MIN_LONG_MINUTES = 5
+        const val MAX_LONG_MINUTES = 600
+        val LONG_PRESETS = listOf(15, 30, 45, 60, 90, 120, 180)
 
         /** Quick picks offered next to the custom input. */
         val LIMIT_PRESETS = listOf(10, 20, 30, 50, 75, 100, 150, 200)

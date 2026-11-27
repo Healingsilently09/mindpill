@@ -6,7 +6,15 @@ import java.time.ZoneId
 
 data class ReelEvent(val timestamp: Long, val platform: Platform)
 
-data class WatchSegment(val start: Long, val durationMs: Long, val platform: Platform)
+/** Quick-browse short-form feeds (Reels, Shorts) versus deep-dive long-form video (regular YouTube). */
+enum class WatchKind { SHORT_FORM, LONG_FORM }
+
+data class WatchSegment(
+    val start: Long,
+    val durationMs: Long,
+    val platform: Platform,
+    val kind: WatchKind = WatchKind.SHORT_FORM,
+)
 
 /** Per-day summary used by challenges. [hourly] has 24 buckets. */
 data class DaySummary(val total: Int, val hourly: IntArray = IntArray(24)) {

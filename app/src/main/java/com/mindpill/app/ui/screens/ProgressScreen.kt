@@ -86,6 +86,13 @@ fun ProgressScreen(onSettings: () -> Unit) {
             StatCard("Time Spent", StatsAggregator.formatDuration(s.watchMs), "on Reels & Shorts", Modifier.weight(1f))
         }
 
+        StatCard(
+            "Long videos",
+            StatsAggregator.formatDuration(s.longWatchMs),
+            "deep-dive YouTube viewing, tracked apart from Shorts",
+            Modifier.fillMaxWidth(),
+        )
+
         MindCard {
             SectionLabel("Instagram vs YouTube")
             val ig = s.byPlatform[Platform.INSTAGRAM] ?: 0

@@ -13,6 +13,7 @@ import com.mindpill.app.domain.Platform
 import com.mindpill.app.domain.ReelEvent
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.TimeWindow
+import com.mindpill.app.domain.WatchKind
 import com.mindpill.app.domain.WatchSegment
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,7 +34,9 @@ class UsageRepository(
 
     suspend fun recordWatch(segment: WatchSegment) {
         val day = Instant.ofEpochMilli(segment.start).atZone(zone()).toLocalDate().toEpochDay()
-        watch.insert(WatchSegmentEntity(start = segment.start, epochDay = day, durationMs = segment.durationMs, platform = segment.platform.name))
+        watch.insert(
+            WatchSegmentEntity(start = segment.start, epochDay = day, durationMs = segment.durationMs, platform = segment.platform.name, kind = segment.kind.name),
+        )
     }
 
     fun observeCount(day: LocalDate): Flow<Int> = reels.observeCount(day.toEpochDay())
@@ -50,8 +53,16 @@ class UsageRepository(
 
     fun observeWatch(from: LocalDate, to: LocalDate): Flow<List<WatchSegment>> =
         watch.observeBetween(from.toEpochDay(), to.toEpochDay()).map { list ->
-            list.mapNotNull { e -> Platform.fromKey(e.platform)?.let { WatchSegment(e.start, e.durationMs, it) } }
+            list.mapNotNull { e ->
+                val kind = runCatching { WatchKind.valueOf(e.kind) }.getOrDefault(WatchKind.SHORT_FORM)
+                Platform.fromKey(e.platform)?.let { WatchSegment(e.start, e.durationMs, it, kind) }
+            }
         }
+
+    /** Total watch time of one [kind] on [day], updating live as segments are saved. */
+    fun observeWatchTotal(day: LocalDate, kind: WatchKind): Flow<Long> = watch.observeTotal(day.toEpochDay(), kind.name)
+
+    suspend fun watchTotal(day: LocalDate, kind: WatchKind): Long = watch.total(day.toEpochDay(), kind.name)
 
     suspend fun reelTimesSince(since: Long): List<Long> = reels.timesSince(since)
 
