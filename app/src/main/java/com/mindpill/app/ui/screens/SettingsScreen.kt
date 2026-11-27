@@ -1,0 +1,241 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package com.mindpill.app.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mindpill.app.data.settings.AppSettings
+import com.mindpill.app.data.settings.PillSize
+import com.mindpill.app.domain.BuiltInBlocklist
+import com.mindpill.app.domain.MoodCalculator
+import com.mindpill.app.service.FloatingOverlayService
+import com.mindpill.app.ui.SettingsViewModel
+import com.mindpill.app.ui.components.*
+import com.mindpill.app.ui.containerViewModel
+import com.mindpill.app.ui.theme.MindColors
+import com.mindpill.app.ui.theme.color
+import com.mindpill.app.util.Permissions
+import com.mindpill.app.widget.MindPillWidgetProvider
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
+    val vm = containerViewModel { SettingsViewModel(it) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val s = settings ?: return
+    val context = LocalContext.current
+    val gate = rememberStrictGate(s.strictLock)
+    val shieldGate = rememberStrictGate(s.strictLock || s.shieldStrict)
+
+    var overlayOk by remember { mutableStateOf(false) }
+    var accessibilityOk by remember { mutableStateOf(false) }
+    var usageOk by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        overlayOk = Permissions.canDrawOverlays(context)
+        accessibilityOk = Permissions.isAccessibilityEnabled(context)
+        usageOk = Permissions.hasUsageAccess(context)
+        onPauseOrDispose { }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        }
+
+        // Daily limit
+        MindCard {
+            SectionLabel("Daily limit")
+            var draft by remember(s.dailyLimit) { mutableFloatStateOf(s.dailyLimit.toFloat()) }
+            Text("${draft.roundToInt()} reels & shorts a day", style = MaterialTheme.typography.titleLarge, color = MindColors.Gold)
+            Slider(
+                value = draft,
+                onValueChange = { draft = (it / 5).roundToInt() * 5f },
+                valueRange = AppSettings.MIN_LIMIT.toFloat()..AppSettings.MAX_LIMIT.toFloat(),
+                onValueChangeFinished = {
+                    val v = draft.roundToInt()
+                    val commit = {
+                        vm.setDailyLimit(v)
+                        MindPillWidgetProvider.requestUpdate(context)
+                    }
+                    if (v > s.dailyLimit) {
+                        draft = s.dailyLimit.toFloat()
+                        gate.request("Raise your daily limit to $v") { commit() }
+                    } else {
+                        commit()
+                    }
+                },
+                colors = SliderDefaults.colors(thumbColor = MindColors.Amber, activeTrackColor = MindColors.Amber, inactiveTrackColor = MindColors.Track),
+            )
+        }
+
+        // Floating pill
+        MindCard {
+            ToggleRow(
+                Icons.Rounded.BubbleChart, "Floating pill",
+                if (overlayOk) "Live counter over Reels & Shorts" else "Needs the overlay permission",
+                s.pillEnabled,
+                { on ->
+                    vm.setPillEnabled(on)
+                    if (on) FloatingOverlayService.start(context) else FloatingOverlayService.stop(context)
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                PillSize.entries.forEachIndexed { i, size ->
+                    SegmentedButton(
+                        selected = s.pillSize == size,
+                        onClick = { vm.setPillSize(size) },
+                        shape = SegmentedButtonDefaults.itemShape(i, PillSize.entries.size),
+                        colors = SegmentedButtonDefaults.colors(activeContainerColor = MindColors.Amber, activeContentColor = MindColors.OnAmber, inactiveContainerColor = MindColors.Card),
+                    ) { Text(size.label) }
+                }
+            }
+        }
+
+        // Mood preview
+        MindCard {
+            SectionLabel("Brain mood preview")
+            var preview by remember { mutableFloatStateOf(0.3f) }
+            val mood = MoodCalculator.moodForFraction(preview)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BrainMascot(mood, size = 96.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(mood.label, style = MaterialTheme.typography.titleLarge, color = MoodCalculator.statusFor(mood).color())
+                    Text("at ${(preview * 100).roundToInt()}% of your limit", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
+                }
+            }
+            Slider(
+                value = preview, onValueChange = { preview = it }, valueRange = 0f..1.2f,
+                colors = SliderDefaults.colors(thumbColor = MindColors.Amber, activeTrackColor = MindColors.Amber, inactiveTrackColor = MindColors.Track),
+            )
+        }
+
+        // Permissions
+        MindCard {
+            SectionLabel("Permissions")
+            PermissionRow("Display over apps", "Floating pill", overlayOk) { context.startActivity(Permissions.overlaySettingsIntent(context)) }
+            PermissionRow("Accessibility", "Counting, locks & 18+ Shield", accessibilityOk) { context.startActivity(Permissions.accessibilitySettingsIntent()) }
+            PermissionRow("Usage access", "App time on Progress (optional)", usageOk) { context.startActivity(Permissions.usageAccessSettingsIntent()) }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onRunWizard, modifier = Modifier.fillMaxWidth()) { Text("Run setup wizard") }
+        }
+
+        // 18+ Shield
+        MindCard {
+            ToggleRow(
+                Icons.Rounded.Shield, "18+ Shield",
+                "${BuiltInBlocklist.domains.size} sites + ${BuiltInBlocklist.keywords.size + BuiltInBlocklist.substrings.size} keywords built in, offline",
+                s.shieldEnabled,
+                { on -> if (on) vm.setShield(true) else shieldGate.request("Turn off the 18+ Shield") { vm.setShield(false) } },
+            )
+            Spacer(Modifier.height(12.dp))
+            ToggleRow(
+                Icons.Rounded.Timer, "Strict countdown lock",
+                "Shield screen and Shield changes wait 30 seconds",
+                s.shieldStrict,
+                { on -> if (on) vm.setShieldStrict(true) else shieldGate.request("Turn off the Shield countdown") { vm.setShieldStrict(false) } },
+            )
+            Spacer(Modifier.height(16.dp))
+            EntryList(
+                title = "Custom keywords",
+                placeholder = "Add a word or phrase",
+                items = s.shieldKeywords,
+                onAdd = vm::addKeyword,
+                onRemove = { k -> shieldGate.request("Remove \"$k\"") { vm.removeKeyword(k) } },
+            )
+            Spacer(Modifier.height(12.dp))
+            EntryList(
+                title = "Custom domains",
+                placeholder = "example.com",
+                items = s.shieldDomains,
+                onAdd = vm::addDomain,
+                onRemove = { d -> shieldGate.request("Remove $d") { vm.removeDomain(d) } },
+            )
+        }
+
+        MindCard {
+            SectionLabel("Privacy")
+            Text(
+                "MindPill has no internet permission and no ads. Your counts, schedules and Shield lists live only in this phone's storage, and are excluded from cloud backups.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MindColors.TextSecondary,
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun PermissionRow(title: String, purpose: String, granted: Boolean, onGrant: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
+            tint = if (granted) MindColors.Good else MindColors.TextMuted,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(purpose, style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
+        }
+        if (!granted) TextButton(onClick = onGrant) { Text("Grant") }
+    }
+}
+
+@Composable
+private fun EntryList(title: String, placeholder: String, items: Set<String>, onAdd: (String) -> Boolean, onRemove: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(false) }
+    val submit = {
+        if (text.isNotBlank()) {
+            val ok = onAdd(text)
+            error = !ok
+            if (ok) text = ""
+        }
+    }
+    Text(title, style = MaterialTheme.typography.titleSmall)
+    Spacer(Modifier.height(6.dp))
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it; error = false },
+        placeholder = { Text(placeholder) },
+        singleLine = true,
+        isError = error,
+        supportingText = if (error) ({ Text("That doesn't look valid") }) else null,
+        trailingIcon = { IconButton(onClick = submit) { Icon(Icons.Rounded.Add, "Add") } },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { submit() }),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (items.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items.sorted().forEach { item ->
+                InputChip(
+                    selected = false,
+                    onClick = { onRemove(item) },
+                    label = { Text(item) },
+                    trailingIcon = { Icon(Icons.Rounded.Close, "Remove $item", Modifier.size(16.dp)) },
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,103 @@
+package com.mindpill.app.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.time.LocalDate
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "mindpill_settings")
+
+class SettingsRepository(context: Context) {
+    private val store = context.applicationContext.dataStore
+
+    private object Keys {
+        val dailyLimit = intPreferencesKey("daily_limit")
+        val pillEnabled = booleanPreferencesKey("pill_enabled")
+        val pillSize = stringPreferencesKey("pill_size")
+        val manualLock = booleanPreferencesKey("manual_lock")
+        val nightLock = booleanPreferencesKey("night_lock")
+        val nightStart = intPreferencesKey("night_start")
+        val nightEnd = intPreferencesKey("night_end")
+        val atLimit = booleanPreferencesKey("at_limit")
+        val cooldown = booleanPreferencesKey("cooldown")
+        val cooldownReels = intPreferencesKey("cooldown_reels")
+        val cooldownHours = intPreferencesKey("cooldown_hours")
+        val strictLock = booleanPreferencesKey("strict_lock")
+        val shield = booleanPreferencesKey("shield")
+        val shieldStrict = booleanPreferencesKey("shield_strict")
+        val shieldKeywords = stringSetPreferencesKey("shield_keywords")
+        val shieldDomains = stringSetPreferencesKey("shield_domains")
+        val onboardingDone = booleanPreferencesKey("onboarding_done")
+        val firstUseDay = longPreferencesKey("first_use_day")
+    }
+
+    val settings: Flow<AppSettings> = store.data.map { p ->
+        val d = AppSettings()
+        AppSettings(
+            dailyLimit = p[Keys.dailyLimit] ?: d.dailyLimit,
+            pillEnabled = p[Keys.pillEnabled] ?: d.pillEnabled,
+            pillSize = p[Keys.pillSize]?.let { runCatching { PillSize.valueOf(it) }.getOrNull() } ?: d.pillSize,
+            manualLock = p[Keys.manualLock] ?: d.manualLock,
+            nightLockEnabled = p[Keys.nightLock] ?: d.nightLockEnabled,
+            nightStartMinute = p[Keys.nightStart] ?: d.nightStartMinute,
+            nightEndMinute = p[Keys.nightEnd] ?: d.nightEndMinute,
+            atLimitEnabled = p[Keys.atLimit] ?: d.atLimitEnabled,
+            cooldownEnabled = p[Keys.cooldown] ?: d.cooldownEnabled,
+            cooldownReels = p[Keys.cooldownReels] ?: d.cooldownReels,
+            cooldownHours = p[Keys.cooldownHours] ?: d.cooldownHours,
+            strictLock = p[Keys.strictLock] ?: d.strictLock,
+            shieldEnabled = p[Keys.shield] ?: d.shieldEnabled,
+            shieldStrict = p[Keys.shieldStrict] ?: d.shieldStrict,
+            shieldKeywords = p[Keys.shieldKeywords] ?: d.shieldKeywords,
+            shieldDomains = p[Keys.shieldDomains] ?: d.shieldDomains,
+            onboardingDone = p[Keys.onboardingDone] ?: d.onboardingDone,
+            firstUseEpochDay = p[Keys.firstUseDay] ?: d.firstUseEpochDay,
+        )
+    }.distinctUntilChanged()
+
+    suspend fun current(): AppSettings = settings.first()
+
+    private suspend fun edit(block: (MutablePreferences) -> Unit) {
+        store.edit { block(it) }
+    }
+
+    suspend fun ensureFirstUseDay() = edit {
+        if (it[Keys.firstUseDay] == null) it[Keys.firstUseDay] = LocalDate.now().toEpochDay()
+    }
+
+    suspend fun setDailyLimit(v: Int) = edit {
+        it[Keys.dailyLimit] = v.coerceIn(AppSettings.MIN_LIMIT, AppSettings.MAX_LIMIT)
+    }
+    suspend fun setPillEnabled(v: Boolean) = edit { it[Keys.pillEnabled] = v }
+    suspend fun setPillSize(v: PillSize) = edit { it[Keys.pillSize] = v.name }
+    suspend fun setManualLock(v: Boolean) = edit { it[Keys.manualLock] = v }
+    suspend fun setNightLock(v: Boolean) = edit { it[Keys.nightLock] = v }
+    suspend fun setNightWindow(start: Int, end: Int) = edit {
+        it[Keys.nightStart] = start
+        it[Keys.nightEnd] = end
+    }
+    suspend fun setAtLimit(v: Boolean) = edit { it[Keys.atLimit] = v }
+    suspend fun setCooldown(v: Boolean) = edit { it[Keys.cooldown] = v }
+    suspend fun setCooldownRule(reels: Int, hours: Int) = edit {
+        it[Keys.cooldownReels] = reels.coerceIn(1, 100)
+        it[Keys.cooldownHours] = hours.coerceIn(1, 12)
+    }
+    suspend fun setStrictLock(v: Boolean) = edit { it[Keys.strictLock] = v }
+    suspend fun setShield(v: Boolean) = edit { it[Keys.shield] = v }
+    suspend fun setShieldStrict(v: Boolean) = edit { it[Keys.shieldStrict] = v }
+    suspend fun setShieldKeywords(v: Set<String>) = edit { it[Keys.shieldKeywords] = v }
+    suspend fun setShieldDomains(v: Set<String>) = edit { it[Keys.shieldDomains] = v }
+    suspend fun setOnboardingDone(v: Boolean) = edit { it[Keys.onboardingDone] = v }
+}

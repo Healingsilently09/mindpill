@@ -1,0 +1,74 @@
+package com.mindpill.app.data.db
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ReelEventDao {
+    @Insert
+    suspend fun insert(event: ReelEventEntity): Long
+
+    @Query("SELECT COUNT(*) FROM reel_events WHERE epochDay = :day")
+    fun observeCount(day: Long): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM reel_events WHERE epochDay = :day")
+    suspend fun count(day: Long): Int
+
+    @Query("SELECT * FROM reel_events WHERE epochDay BETWEEN :from AND :to ORDER BY timestamp")
+    fun observeBetween(from: Long, to: Long): Flow<List<ReelEventEntity>>
+
+    @Query("SELECT * FROM reel_events WHERE epochDay BETWEEN :from AND :to ORDER BY timestamp")
+    suspend fun between(from: Long, to: Long): List<ReelEventEntity>
+
+    @Query("SELECT epochDay AS day, COUNT(*) AS total FROM reel_events GROUP BY epochDay")
+    fun observeDayTotals(): Flow<List<DayTotalRow>>
+
+    @Query("SELECT epochDay AS day, COUNT(*) AS total FROM reel_events GROUP BY epochDay")
+    suspend fun dayTotals(): List<DayTotalRow>
+
+    @Query("SELECT timestamp FROM reel_events WHERE timestamp >= :since ORDER BY timestamp")
+    suspend fun timesSince(since: Long): List<Long>
+}
+
+@Dao
+interface WatchSegmentDao {
+    @Insert
+    suspend fun insert(segment: WatchSegmentEntity): Long
+
+    @Query("SELECT * FROM watch_segments WHERE epochDay BETWEEN :from AND :to")
+    fun observeBetween(from: Long, to: Long): Flow<List<WatchSegmentEntity>>
+}
+
+@Dao
+interface ScheduleDao {
+    @Query("SELECT * FROM schedules ORDER BY startMinute")
+    fun observeAll(): Flow<List<ScheduleEntity>>
+
+    @Insert
+    suspend fun insert(schedule: ScheduleEntity): Long
+
+    @Update
+    suspend fun update(schedule: ScheduleEntity)
+
+    @Delete
+    suspend fun delete(schedule: ScheduleEntity)
+}
+
+@Dao
+interface ChallengeDao {
+    @Query("SELECT * FROM challenge_runs ORDER BY startEpochDay DESC, id DESC")
+    fun observeAll(): Flow<List<ChallengeRunEntity>>
+
+    @Insert
+    suspend fun insert(run: ChallengeRunEntity): Long
+
+    @Update
+    suspend fun update(run: ChallengeRunEntity)
+
+    @Delete
+    suspend fun delete(run: ChallengeRunEntity)
+}

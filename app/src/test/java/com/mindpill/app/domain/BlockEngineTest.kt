@@ -1,0 +1,86 @@
+package com.mindpill.app.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+
+class BlockEngineTest {
+    private val zone = ZoneOffset.UTC
+    private fun at(day: Int, hour: Int, minute: Int = 0) = ZonedDateTime.of(2026, 11, day, hour, minute, 0, 0, zone)
+    private val monNoon = at(23, 12)
+    private val minute = 60_000L
+
+    @Test fun `open by default under the limit`() {
+        val d = BlockEngine.evaluate(BlockConfig(), monNoon, todayCount = 10)
+        assertFalse(d.blocked)
+        assertNull(d.reason)
+    }
+
+    @Test fun `manual lock wins over everything`() {
+        val d = BlockEngine.evaluate(BlockConfig(manualLock = true, nightLockEnabled = true), at(23, 23, 30), 0)
+        assertEquals(BlockReason.MANUAL, d.reason)
+    }
+
+    @Test fun `night lock blocks during curfew until the morning`() {
+        val config = BlockConfig(nightLockEnabled = true, nightWindow = TimeWindow.of(23, 0, 7, 0))
+        val d = BlockEngine.evaluate(config, at(23, 23, 30), 0)
+        assertTrue(d.blocked)
+        assertEquals(BlockReason.NIGHT, d.reason)
+        assertEquals(LocalDateTime.of(2026, 11, 24, 7, 0), d.until)
+
+        assertFalse(BlockEngine.evaluate(config, at(24, 7, 0), 0).blocked)
+        assertFalse(BlockEngine.evaluate(config.copy(nightLockEnabled = false), at(23, 23, 30), 0).blocked)
+    }
+
+    @Test fun `at my limit locks once the cap is reached until midnight`() {
+        val config = BlockConfig(dailyLimit = 50, atLimitEnabled = true)
+        assertFalse(BlockEngine.evaluate(config, monNoon, 49).blocked)
+        val d = BlockEngine.evaluate(config, monNoon, 50)
+        assertEquals(BlockReason.LIMIT, d.reason)
+        assertEquals(LocalDateTime.of(2026, 11, 24, 0, 0), d.until)
+        assertFalse(BlockEngine.evaluate(config.copy(atLimitEnabled = false), monNoon, 80).blocked)
+    }
+
+    @Test fun `active schedule blocks with its name`() {
+        val study = Schedule(1, "Exam prep", TimeWindow.of(9, 0, 13, 0), setOf(DayOfWeek.MONDAY))
+        val d = BlockEngine.evaluate(BlockConfig(schedules = listOf(study)), monNoon, 0)
+        assertEquals(BlockReason.SCHEDULE, d.reason)
+        assertEquals("Exam prep", d.detail)
+        assertEquals(LocalDateTime.of(2026, 11, 23, 13, 0), d.until)
+        assertFalse(BlockEngine.evaluate(BlockConfig(schedules = listOf(study)), at(24, 12), 0).blocked)
+    }
+
+    @Test fun `cooldown blocks after X reels within Y hours`() {
+        val now = monNoon.toInstant().toEpochMilli()
+        val config = BlockConfig(cooldownEnabled = true, cooldown = CooldownRule(maxReels = 3, perHours = 1))
+        val times = listOf(now - 50 * minute, now - 30 * minute, now - 10 * minute)
+        val d = BlockEngine.evaluate(config, monNoon, 3, times)
+        assertEquals(BlockReason.COOLDOWN, d.reason)
+        assertEquals(LocalDateTime.of(2026, 11, 23, 12, 10), d.until)
+
+        val older = listOf(now - 70 * minute, now - 30 * minute, now - 10 * minute)
+        assertFalse(BlockEngine.evaluate(config, monNoon, 3, older).blocked)
+        assertFalse(BlockEngine.evaluate(config.copy(cooldownEnabled = false), monNoon, 3, times).blocked)
+    }
+
+    @Test fun `cooldown unlocks once enough old reels slide out`() {
+        val rule = CooldownRule(maxReels = 3, perHours = 2)
+        val now = 10 * 3_600_000L
+        val times = listOf(now - 100 * minute, now - 90 * minute, now - 60 * minute, now - 20 * minute, now - 5 * minute)
+        // Five in the window, limit three: need the three oldest gone, i.e. the 3rd-oldest (-60m) to expire.
+        assertEquals(now - 60 * minute + rule.windowMillis, rule.blockedUntil(times, now))
+        assertNull(rule.blockedUntil(times.take(2), now))
+        assertNull(CooldownRule(0, 1).blockedUntil(times, now))
+    }
+
+    @Test fun `night lock takes priority over the daily limit`() {
+        val config = BlockConfig(nightLockEnabled = true, dailyLimit = 10)
+        assertEquals(BlockReason.NIGHT, BlockEngine.evaluate(config, at(23, 23, 15), 99).reason)
+    }
+}

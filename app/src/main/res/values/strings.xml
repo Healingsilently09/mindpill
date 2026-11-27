@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MindPill</string>
+    <string name="accessibility_service_label">MindPill Reels &amp; Shield</string>
+    <string name="accessibility_service_description">MindPill uses Accessibility to count Instagram Reels and YouTube Shorts swipes, measure watch time, enforce the locks you set (Night Lock, limits, cooldowns and schedules), and read browser address bars and page titles so the 18+ Shield can step in. Everything is processed on this device. MindPill has no internet permission and never sends or shares any data.</string>
+    <string name="widget_description">Today\'s reels, what\'s left, and your streak.</string>
+    <string name="notification_channel_name">Floating pill</string>
+    <string name="notification_channel_description">Silent notification that keeps the floating Brain pill available.</string>
+    <string name="notification_title">MindPill is with you</string>
+    <string name="notification_text">Counting mindfully. Tap to open.</string>
+</resources>

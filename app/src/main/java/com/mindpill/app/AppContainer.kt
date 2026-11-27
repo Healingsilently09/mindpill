@@ -1,0 +1,46 @@
+package com.mindpill.app
+
+import android.app.Application
+import android.content.Context
+import com.mindpill.app.data.ChallengeRepository
+import com.mindpill.app.data.ScheduleRepository
+import com.mindpill.app.data.UsageRepository
+import com.mindpill.app.data.db.MindPillDatabase
+import com.mindpill.app.data.settings.SettingsRepository
+import com.mindpill.app.domain.Platform
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+/** Manual dependency container: everything stays on-device. */
+class AppContainer(context: Context) {
+    private val db = MindPillDatabase.get(context)
+    val settings = SettingsRepository(context)
+    val usage = UsageRepository(db.reelEventDao(), db.watchSegmentDao())
+    val schedules = ScheduleRepository(db.scheduleDao())
+    val challenges = ChallengeRepository(db.challengeDao())
+}
+
+/** In-process live state shared between the accessibility service, the overlay service and the UI. */
+object LiveState {
+    /** The Reels/Shorts surface currently on screen, or null. */
+    val activeSurface = MutableStateFlow<Platform?>(null)
+    val accessibilityConnected = MutableStateFlow(false)
+}
+
+class MindPillApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        appScope.launch { container.settings.ensureFirstUseDay() }
+    }
+}
+
+val Context.appContainer: AppContainer get() = (applicationContext as MindPillApp).container

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian">#FF0E0D0B</color>
+    <color name="card">#FF1A1815</color>
+    <color name="amber">#FFF3B768</color>
+    <color name="gold">#FFF6D29B</color>
+    <color name="text_primary">#FFF5EFE6</color>
+    <color name="text_secondary">#FFA89F92</color>
+    <color name="status_good">#FF7BC67E</color>
+    <color name="status_caution">#FFF3B768</color>
+    <color name="status_over">#FFE5675B</color>
+    <color name="ic_launcher_background">#FF0E0D0B</color>
+</resources>
