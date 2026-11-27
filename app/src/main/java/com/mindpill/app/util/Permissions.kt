@@ -1,14 +1,17 @@
 package com.mindpill.app.util
 
+import android.Manifest
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import com.mindpill.app.service.MindPillAccessibilityService
 
 /** On-device permission checks and the system settings screens that grant them. */
@@ -33,6 +36,20 @@ object Permissions {
         }
         return mode == AppOpsManager.MODE_ALLOWED
     }
+
+    /** Android 13+ asks at runtime before an app may post notifications. */
+    val needsNotificationPermission: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    const val NOTIFICATION_PERMISSION = Manifest.permission.POST_NOTIFICATIONS
+
+    fun hasNotificationPermission(context: Context): Boolean =
+        !needsNotificationPermission ||
+            ContextCompat.checkSelfPermission(context, NOTIFICATION_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    fun notificationSettingsIntent(context: Context) =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun overlaySettingsIntent(context: Context) =
         Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))

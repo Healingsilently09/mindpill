@@ -45,10 +45,13 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
     var overlayOk by remember { mutableStateOf(false) }
     var accessibilityOk by remember { mutableStateOf(false) }
     var usageOk by remember { mutableStateOf(false) }
+    var notificationsOk by remember { mutableStateOf(false) }
+    val requestNotifications = rememberNotificationPermissionRequest { granted -> notificationsOk = granted }
     LifecycleResumeEffect(Unit) {
         overlayOk = Permissions.canDrawOverlays(context)
         accessibilityOk = Permissions.isAccessibilityEnabled(context)
         usageOk = Permissions.hasUsageAccess(context)
+        notificationsOk = Permissions.hasNotificationPermission(context)
         onPauseOrDispose { }
     }
 
@@ -134,6 +137,9 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
         MindCard {
             SectionLabel("Permissions")
             PermissionRow("Display over apps", "Floating pill", overlayOk) { context.startActivity(Permissions.overlaySettingsIntent(context)) }
+            if (Permissions.needsNotificationPermission) {
+                PermissionRow("Notifications", "Silent notification for the pill", notificationsOk, requestNotifications)
+            }
             PermissionRow("Accessibility", "Counting, locks & 18+ Shield", accessibilityOk) { context.startActivity(Permissions.accessibilitySettingsIntent()) }
             PermissionRow("Usage access", "App time on Progress (optional)", usageOk) { context.startActivity(Permissions.usageAccessSettingsIntent()) }
             Spacer(Modifier.height(8.dp))

@@ -22,11 +22,15 @@ import com.mindpill.app.domain.BrainMood
 import com.mindpill.app.service.FloatingOverlayService
 import com.mindpill.app.ui.SettingsViewModel
 import com.mindpill.app.ui.components.BrainMascot
+import com.mindpill.app.ui.components.rememberNotificationPermissionRequest
 import com.mindpill.app.ui.containerViewModel
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.util.Permissions
 
-private enum class Step { WELCOME, OVERLAY, ACCESSIBILITY, USAGE, DONE }
+private enum class Step { WELCOME, OVERLAY, NOTIFICATIONS, ACCESSIBILITY, USAGE, DONE }
+
+/** The notification step only exists where Android asks for it at runtime (13+). */
+private val steps: List<Step> = Step.entries.filter { it != Step.NOTIFICATIONS || Permissions.needsNotificationPermission }
 
 @Composable
 fun OnboardingScreen(onDone: () -> Unit) {
@@ -36,23 +40,26 @@ fun OnboardingScreen(onDone: () -> Unit) {
     var overlayOk by remember { mutableStateOf(false) }
     var accessibilityOk by remember { mutableStateOf(false) }
     var usageOk by remember { mutableStateOf(false) }
+    var notificationsOk by remember { mutableStateOf(false) }
+    val requestNotifications = rememberNotificationPermissionRequest { granted -> notificationsOk = granted }
     LifecycleResumeEffect(Unit) {
         overlayOk = Permissions.canDrawOverlays(context)
+        notificationsOk = Permissions.hasNotificationPermission(context)
         accessibilityOk = Permissions.isAccessibilityEnabled(context)
         usageOk = Permissions.hasUsageAccess(context)
         onPauseOrDispose { }
     }
-    val next = { step = Step.entries[(step.ordinal + 1).coerceAtMost(Step.entries.lastIndex)] }
+    val next = { step = steps[(steps.indexOf(step) + 1).coerceAtMost(steps.lastIndex)] }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.padding(top = 8.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Step.entries.forEach {
+            steps.forEach {
                 Box(
                     Modifier.size(if (it == step) 24.dp else 8.dp, 8.dp).clip(CircleShape)
-                        .background(if (it.ordinal <= step.ordinal) MindColors.Amber else MindColors.Track),
+                        .background(if (steps.indexOf(it) <= steps.indexOf(step)) MindColors.Amber else MindColors.Track),
                 )
             }
         }
@@ -68,6 +75,13 @@ fun OnboardingScreen(onDone: () -> Unit) {
                         "Allow \"Display over other apps\" so a small Brain pill can show your live count while you watch Reels or Shorts.",
                         overlayOk,
                     ) { context.startActivity(Permissions.overlaySettingsIntent(context)) }
+                    Step.NOTIFICATIONS -> PermissionStep(
+                        BrainMood.HAPPY, "Notifications",
+                        "Android 13 and newer asks before apps can post notifications. MindPill uses one silent notification to keep the floating pill running while you scroll. It never makes a sound or vibrates, and MindPill sends nothing else.",
+                        notificationsOk,
+                        actionLabel = "Allow notifications",
+                        onGrant = requestNotifications,
+                    )
                     Step.ACCESSIBILITY -> PermissionStep(
                         BrainMood.WORRIED, "Accessibility service",
                         "MindPill uses Accessibility to detect Instagram Reels and YouTube Shorts swipes and watch time, enforce your locks, and read browser address bars and page titles for the 18+ Shield.\n\nEverything is processed on-device. Nothing is recorded except your own counts, and nothing is ever sent anywhere (the app cannot even access the internet).\n\nOn the next screen, open \"Installed apps\" → MindPill → turn it on.",
@@ -116,7 +130,14 @@ private fun StepContent(mood: BrainMood, title: String, body: String) {
 }
 
 @Composable
-private fun PermissionStep(mood: BrainMood, title: String, body: String, granted: Boolean, onGrant: () -> Unit) {
+private fun PermissionStep(
+    mood: BrainMood,
+    title: String,
+    body: String,
+    granted: Boolean,
+    actionLabel: String = "Open settings",
+    onGrant: () -> Unit,
+) {
     StepContent(mood, title, body)
     Spacer(Modifier.height(24.dp))
     if (granted) {
@@ -126,6 +147,6 @@ private fun PermissionStep(mood: BrainMood, title: String, body: String, granted
             Text("Granted", color = MindColors.Good, style = MaterialTheme.typography.titleMedium)
         }
     } else {
-        OutlinedButton(onClick = onGrant, modifier = Modifier.fillMaxWidth()) { Text("Open settings") }
+        OutlinedButton(onClick = onGrant, modifier = Modifier.fillMaxWidth()) { Text(actionLabel) }
     }
 }
