@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -24,6 +25,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mindpill.app.data.settings.AppSettings
 import com.mindpill.app.data.settings.PillSize
+import com.mindpill.app.data.settings.ThemeMode
 import com.mindpill.app.domain.BuiltInBlocklist
 import com.mindpill.app.domain.MoodCalculator
 import com.mindpill.app.service.FloatingOverlayService
@@ -67,6 +69,41 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
         }
 
+        // Appearance
+        MindCard {
+            SectionLabel("Appearance")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                ThemeMode.entries.forEachIndexed { i, mode ->
+                    SegmentedButton(
+                        selected = s.themeMode == mode,
+                        onClick = { vm.setThemeMode(mode) },
+                        shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MindColors.Amber,
+                            activeContentColor = MindColors.OnAmber,
+                            inactiveContainerColor = Color.Transparent,
+                            inactiveContentColor = MindColors.TextPrimary,
+                        ),
+                        icon = {},
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                when (mode) {
+                                    ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                                    ThemeMode.DAY -> Icons.Rounded.LightMode
+                                    ThemeMode.NIGHT -> Icons.Rounded.DarkMode
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(mode.label)
+                        }
+                    }
+                }
+            }
+        }
+
         // Daily limit
         MindCard {
             SectionLabel("Daily limit")
@@ -101,7 +138,7 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
                         selected = s.pillSize == size,
                         onClick = { vm.setPillSize(size) },
                         shape = SegmentedButtonDefaults.itemShape(i, PillSize.entries.size),
-                        colors = SegmentedButtonDefaults.colors(activeContainerColor = MindColors.Amber, activeContentColor = MindColors.OnAmber, inactiveContainerColor = MindColors.Card),
+                        colors = SegmentedButtonDefaults.colors(activeContainerColor = MindColors.Amber, activeContentColor = MindColors.OnAmber, inactiveContainerColor = Color.Transparent, inactiveContentColor = MindColors.TextPrimary),
                     ) { Text(size.label) }
                 }
             }

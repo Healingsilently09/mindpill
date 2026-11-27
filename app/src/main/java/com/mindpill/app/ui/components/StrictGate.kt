@@ -89,24 +89,25 @@ fun BreathingGateDialog(title: String, seconds: Int, onUnlock: () -> Unit, onCan
     val elapsedMs = (seconds - remaining) * 1000
     val inhaling = (elapsedMs / 4000) % 2 == 0
 
+    val gold = MindColors.Gold
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(dismissOnClickOutside = false)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = MindColors.Card) {
+        Surface(shape = RoundedCornerShape(28.dp), color = Color.Transparent, modifier = Modifier.glass(RoundedCornerShape(28.dp), strong = true)) {
             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("STRICT LOCK", style = MaterialTheme.typography.labelSmall, color = MindColors.Amber)
+                Text("STRICT LOCK", style = MaterialTheme.typography.labelSmall, color = MindColors.Accent)
                 Spacer(Modifier.height(6.dp))
                 Text(title, style = MaterialTheme.typography.titleLarge, color = MindColors.TextPrimary, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(20.dp))
                 Box(Modifier.size(180.dp), contentAlignment = Alignment.Center) {
                     Canvas(Modifier.size(180.dp)) {
                         val r = size.minDimension / 2 * breath
-                        drawCircle(Brush.radialGradient(listOf(MindColors.Gold.copy(alpha = 0.35f), Color.Transparent), radius = r), radius = r)
-                        drawCircle(MindColors.Gold.copy(alpha = 0.7f), radius = r, style = Stroke(2.dp.toPx()))
+                        drawCircle(Brush.radialGradient(listOf(gold.copy(alpha = 0.35f), Color.Transparent), radius = r), radius = r)
+                        drawCircle(gold.copy(alpha = 0.7f), radius = r, style = Stroke(2.dp.toPx()))
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             if (remaining > 0) "${remaining}s" else "✓",
                             style = MaterialTheme.typography.displaySmall,
-                            color = MindColors.Gold,
+                            color = MindColors.Accent,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(

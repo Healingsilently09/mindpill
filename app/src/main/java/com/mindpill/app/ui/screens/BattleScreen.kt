@@ -25,6 +25,8 @@ import com.mindpill.app.ui.BattleViewModel
 import com.mindpill.app.ui.components.*
 import com.mindpill.app.ui.containerViewModel
 import com.mindpill.app.ui.theme.MindColors
+import com.mindpill.app.ui.theme.MindMotion
+import androidx.compose.animation.core.animateFloatAsState
 
 @Composable
 fun BattleScreen(onSettings: () -> Unit) {
@@ -131,8 +133,9 @@ private fun ActiveChallengeCard(a: ActiveChallenge, onGiveUp: () -> Unit) {
             }
         }
         Spacer(Modifier.height(12.dp))
+        val progress by animateFloatAsState(a.progress.fraction, MindMotion.calm(0.001f), label = "challenge")
         LinearProgressIndicator(
-            progress = { a.progress.fraction },
+            progress = { progress },
             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
             color = MindColors.Amber,
             trackColor = MindColors.Track,
@@ -154,7 +157,7 @@ private fun ActiveChallengeCard(a: ActiveChallenge, onGiveUp: () -> Unit) {
 private fun BadgeTile(b: Badge, modifier: Modifier) {
     Column(modifier.alpha(if (b.unlocked) 1f else 0.35f), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.size(52.dp).clip(CircleShape).background(if (b.unlocked) Color(0xFF3A2A12) else MindColors.CardHigh),
+            Modifier.size(52.dp).clip(CircleShape).background(if (b.unlocked) MindColors.AccentContainer else MindColors.CardHigh),
             contentAlignment = Alignment.Center,
         ) {
             Text(if (b.unlocked) b.emoji else "🔒", style = MaterialTheme.typography.titleLarge)
@@ -164,6 +167,7 @@ private fun BadgeTile(b: Badge, modifier: Modifier) {
     }
 }
 
+@Composable
 fun resultColor(r: DayResult): Color = when (r) {
     DayResult.SUCCESS -> MindColors.Good
     DayResult.TODAY_ON_TRACK -> MindColors.Good.copy(alpha = 0.55f)

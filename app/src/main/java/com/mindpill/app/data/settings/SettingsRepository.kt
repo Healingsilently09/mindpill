@@ -41,6 +41,7 @@ class SettingsRepository(context: Context) {
         val shieldDomains = stringSetPreferencesKey("shield_domains")
         val onboardingDone = booleanPreferencesKey("onboarding_done")
         val firstUseDay = longPreferencesKey("first_use_day")
+        val themeMode = stringPreferencesKey("theme_mode")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -64,6 +65,7 @@ class SettingsRepository(context: Context) {
             shieldDomains = p[Keys.shieldDomains] ?: d.shieldDomains,
             onboardingDone = p[Keys.onboardingDone] ?: d.onboardingDone,
             firstUseEpochDay = p[Keys.firstUseDay] ?: d.firstUseEpochDay,
+            themeMode = p[Keys.themeMode]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.themeMode,
         )
     }.distinctUntilChanged()
 
@@ -100,4 +102,5 @@ class SettingsRepository(context: Context) {
     suspend fun setShieldKeywords(v: Set<String>) = edit { it[Keys.shieldKeywords] = v }
     suspend fun setShieldDomains(v: Set<String>) = edit { it[Keys.shieldDomains] = v }
     suspend fun setOnboardingDone(v: Boolean) = edit { it[Keys.onboardingDone] = v }
+    suspend fun setThemeMode(v: ThemeMode) = edit { it[Keys.themeMode] = v.name }
 }

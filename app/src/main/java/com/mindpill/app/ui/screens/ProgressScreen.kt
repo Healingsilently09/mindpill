@@ -58,7 +58,8 @@ fun ProgressScreen(onSettings: () -> Unit) {
                     colors = SegmentedButtonDefaults.colors(
                         activeContainerColor = MindColors.Amber,
                         activeContentColor = MindColors.OnAmber,
-                        inactiveContainerColor = MindColors.Card,
+                        inactiveContainerColor = Color.Transparent,
+                        inactiveContentColor = MindColors.TextPrimary,
                     ),
                 ) { Text(if (m == ProgressMode.DAILY) "Daily" else "Weekly") }
             }
@@ -104,9 +105,9 @@ fun ProgressScreen(onSettings: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 s.week.forEachIndexed { i, (_, r) ->
                     val (fill, border, text) = when (r) {
-                        DayResult.SUCCESS -> Triple(MindColors.Good, MindColors.Good, MindColors.OnAmber)
+                        DayResult.SUCCESS -> Triple(MindColors.Good, MindColors.Good, MindColors.OnStatus)
                         DayResult.TODAY_ON_TRACK -> Triple(null, MindColors.Good, MindColors.Good)
-                        DayResult.FAILED -> Triple(MindColors.Over, MindColors.Over, Color.White)
+                        DayResult.FAILED -> Triple(MindColors.Over, MindColors.Over, MindColors.OnStatus)
                         DayResult.TODAY_OVER -> Triple(null, MindColors.Over, MindColors.Over)
                         DayResult.FUTURE, DayResult.NOT_TRACKED -> Triple(null, MindColors.Outline, MindColors.TextMuted)
                     }
@@ -135,7 +136,7 @@ private fun periodLabel(s: ProgressState): String = when (s.mode) {
 @Composable
 private fun StatCard(title: String, value: String, caption: String, modifier: Modifier) {
     MindCard(modifier, contentPadding = 16.dp) {
-        Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = MindColors.Amber)
+        Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = MindColors.Accent)
         Spacer(Modifier.height(6.dp))
         Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(caption, style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)

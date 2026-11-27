@@ -46,7 +46,7 @@ fun BlocksScreen(onSettings: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val d = st.decision
-                Icon(if (d.blocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, tint = if (d.blocked) MindColors.Gold else MindColors.Good)
+                Icon(if (d.blocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, tint = if (d.blocked) MindColors.Accent else MindColors.Good)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (d.blocked) "Locked · ${d.reason?.title}${d.until?.let { " until ${it.format(UNTIL_FORMAT)}" }.orEmpty()}" else "Reels & Shorts are open right now",
@@ -205,7 +205,7 @@ fun TimePickerDialog(title: String, initialMinute: Int, onDismiss: () -> Unit, o
     val state = rememberTimePickerState(initialHour = initialMinute / 60, initialMinute = initialMinute % 60, is24Hour = false)
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MindColors.Card,
+        containerColor = MindColors.Dialog,
         title = { Text(title) },
         text = { TimePicker(state = state) },
         confirmButton = { TextButton(onClick = { onConfirm(state.hour * 60 + state.minute) }) { Text("Set") } },
@@ -224,7 +224,7 @@ private fun AddScheduleDialog(onDismiss: () -> Unit, onAdd: (String, TimeWindow,
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MindColors.Card,
+        containerColor = MindColors.Dialog,
         title = { Text("New focus schedule") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -5,6 +5,20 @@ import com.mindpill.app.domain.CooldownRule
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.TimeWindow
 
+/** App appearance. SYSTEM follows the phone's dark-theme setting. */
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    DAY("Day"),
+    NIGHT("Night"),
+    ;
+
+    fun isDark(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        DAY -> false
+        NIGHT -> true
+    }
+}
+
 enum class PillSize(val label: String, val dp: Int) {
     SMALL("Small", 40),
     MEDIUM("Medium", 52),
@@ -29,6 +43,7 @@ data class AppSettings(
     val shieldKeywords: Set<String> = emptySet(),
     val shieldDomains: Set<String> = emptySet(),
     val onboardingDone: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val firstUseEpochDay: Long = -1,
 ) {
     val nightWindow: TimeWindow get() = TimeWindow(nightStartMinute, nightEndMinute)

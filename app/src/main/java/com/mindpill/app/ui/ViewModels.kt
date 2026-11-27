@@ -12,6 +12,7 @@ import com.mindpill.app.appContainer
 import com.mindpill.app.data.ChallengeRun
 import com.mindpill.app.data.settings.AppSettings
 import com.mindpill.app.data.settings.PillSize
+import com.mindpill.app.data.settings.ThemeMode
 import com.mindpill.app.domain.Badge
 import com.mindpill.app.domain.BadgeCalculator
 import com.mindpill.app.domain.BlockDecision
@@ -315,6 +316,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun setShield(v: Boolean) = viewModelScope.launch { c.settings.setShield(v) }
     fun setShieldStrict(v: Boolean) = viewModelScope.launch { c.settings.setShieldStrict(v) }
     fun setOnboardingDone(v: Boolean) = viewModelScope.launch { c.settings.setOnboardingDone(v) }
+    fun setThemeMode(v: ThemeMode) = viewModelScope.launch { c.settings.setThemeMode(v) }
 
     /** Returns false when the keyword is empty after normalisation. */
     fun addKeyword(raw: String): Boolean {

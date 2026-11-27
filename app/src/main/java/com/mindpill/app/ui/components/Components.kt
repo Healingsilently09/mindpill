@@ -1,16 +1,19 @@
 package com.mindpill.app.ui.components
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,20 +35,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.mindpill.app.R
 import com.mindpill.app.domain.BrainMood
 import com.mindpill.app.ui.theme.MindColors
+import com.mindpill.app.ui.theme.MindMotion
 
 @get:DrawableRes
 val BrainMood.drawable: Int
@@ -72,20 +76,23 @@ val BrainMood.drawable: Int
         BrainMood.DIZZY -> R.drawable.brain_dizzy
     }
 
+val CardShape = RoundedCornerShape(24.dp)
+
+/** Frosted glass card. Content size changes (errors, expanding rows) settle with a spring. */
 @Composable
 fun MindCard(
     modifier: Modifier = Modifier,
     contentPadding: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MindColors.Card,
-        border = BorderStroke(1.dp, MindColors.Outline.copy(alpha = 0.6f)),
-    ) {
-        Column(Modifier.padding(contentPadding), content = content)
-    }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .glass(CardShape)
+            .animateContentSize(MindMotion.size)
+            .padding(contentPadding),
+        content = content,
+    )
 }
 
 @Composable
@@ -101,8 +108,8 @@ fun ScreenHeader(title: String, subtitle: String? = null, onSettings: (() -> Uni
             }
         }
         if (onSettings != null) {
-            FilledTonalIconButton(onClick = onSettings) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+            IconButton(onClick = onSettings, modifier = Modifier.glass(CircleShape)) {
+                Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = MindColors.Accent)
             }
         }
     }
@@ -113,58 +120,70 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
-        color = MindColors.Amber,
+        color = MindColors.Accent,
         modifier = modifier.padding(bottom = 8.dp),
     )
 }
 
-/** Animated Brain Mascot: bobs gently, sways when worried, wobbles when dizzy. */
+/**
+ * Animated Brain Mascot: bobs gently, sways when worried, wobbles when dizzy; mood changes pop in
+ * with a spring. Idle motion is applied in the graphics layer (draw phase only), so it never
+ * triggers recomposition and stays smooth at any refresh rate.
+ */
 @Composable
 fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.dp, animate: Boolean = true) {
+    val glow = MindColors.Amber
     val transition = rememberInfiniteTransition(label = "brain")
-    val bob by transition.animateFloat(
+    // Idle loops are periodic by nature, so they use eased cycles; one-off changes use springs.
+    val bob = transition.animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "bob",
     )
-    val wobble by transition.animateFloat(
+    val wobble = transition.animateFloat(
         initialValue = -1f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(if (mood == BrainMood.DIZZY) 420 else 1400, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(if (mood == BrainMood.DIZZY) 420 else 1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "wobble",
     )
-    val phase = if (animate) bob else 0.5f
-    val tilt = when {
-        !animate -> 0f
-        mood == BrainMood.DIZZY -> wobble * 9f
-        mood == BrainMood.WORRIED -> wobble * 3f
-        else -> 0f
-    }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             drawCircle(
-                brush = Brush.radialGradient(listOf(MindColors.Amber.copy(alpha = 0.22f), Color.Transparent)),
+                brush = Brush.radialGradient(listOf(glow.copy(alpha = 0.24f), Color.Transparent)),
                 radius = this.size.minDimension / 2,
             )
         }
-        Crossfade(targetState = mood, label = "mood") { m ->
+        AnimatedContent(
+            targetState = mood,
+            transitionSpec = {
+                (fadeIn(MindMotion.quick()) + scaleIn(MindMotion.bouncy(), initialScale = 0.82f)) togetherWith
+                    fadeOut(MindMotion.quick())
+            },
+            label = "mood",
+        ) { m ->
             Image(
                 painter = painterResource(m.drawable),
                 contentDescription = "Brain mascot feeling ${m.label.lowercase()}",
                 modifier = Modifier
                     .size(size * 0.82f)
                     .graphicsLayer {
+                        val phase = if (animate) bob.value else 0.5f
                         translationY = (phase - 0.5f) * 10f * density
                         val s = 0.97f + phase * 0.05f
                         scaleX = s
                         scaleY = s
-                    }
-                    .rotate(tilt),
+                        rotationZ = when {
+                            !animate -> 0f
+                            m == BrainMood.DIZZY -> wobble.value * 9f
+                            m == BrainMood.WORRIED -> wobble.value * 3f
+                            else -> 0f
+                        }
+                    },
             )
         }
     }
 }
 
-/** Circular progress ring with a gradient arc. */
+/** Circular progress ring with a gradient arc that springs to new values. */
 @Composable
 fun ProgressRing(
     fraction: Float,
@@ -174,18 +193,21 @@ fun ProgressRing(
     stroke: Dp = 18.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val animated by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(900, easing = FastOutSlowInEasing), label = "ring")
+    val track = MindColors.Track
+    val gold = MindColors.Gold
+    val animated = animateFloatAsState(fraction.coerceIn(0f, 1f), MindMotion.calm(0.001f), label = "ring")
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             val strokePx = stroke.toPx()
             val inset = strokePx / 2
             val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
-            drawArc(MindColors.Track, -90f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
-            if (animated > 0f) {
+            drawArc(track, -90f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
+            val sweep = animated.value.coerceIn(0f, 1f)
+            if (sweep > 0f) {
                 drawArc(
-                    brush = Brush.sweepGradient(listOf(MindColors.Gold, color, color, MindColors.Gold)),
+                    brush = Brush.sweepGradient(listOf(gold, color, color, gold)),
                     startAngle = -90f,
-                    sweepAngle = 360f * animated,
+                    sweepAngle = 360f * sweep,
                     useCenter = false,
                     topLeft = Offset(inset, inset),
                     size = arcSize,
@@ -199,10 +221,11 @@ fun ProgressRing(
 
 @Composable
 fun StreakBadge(days: Int, modifier: Modifier = Modifier) {
+    val p = MindColors
     Row(
         modifier
             .clip(RoundedCornerShape(50))
-            .background(Brush.horizontalGradient(listOf(Color(0xFF3A2A12), Color(0xFF2A2117))))
+            .background(Brush.horizontalGradient(listOf(p.AccentContainer, p.AccentContainer.copy(alpha = 0.55f))))
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -211,19 +234,20 @@ fun StreakBadge(days: Int, modifier: Modifier = Modifier) {
         Text(
             if (days == 1) "1-day streak" else "$days-day streak",
             style = MaterialTheme.typography.titleSmall,
-            color = MindColors.Gold,
+            color = p.OnAccentContainer,
             fontWeight = FontWeight.Bold,
         )
     }
 }
 
 @Composable
-fun mindSwitchColors() = SwitchDefaults.colors(
+fun mindSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = MindColors.OnAmber,
     checkedTrackColor = MindColors.Amber,
+    checkedBorderColor = MindColors.Amber,
     uncheckedThumbColor = MindColors.TextSecondary,
     uncheckedTrackColor = MindColors.Track,
-    uncheckedBorderColor = MindColors.Outline,
+    uncheckedBorderColor = MindColors.OutlineStrong,
 )
 
 @Composable
@@ -234,7 +258,7 @@ fun ToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = MindColors.Amber,
+    tint: Color = MindColors.Accent,
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -263,7 +287,7 @@ fun Stepper(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit,
         Text(
             "$value$suffix",
             style = MaterialTheme.typography.titleMedium,
-            color = MindColors.Gold,
+            color = MindColors.Accent,
             textAlign = TextAlign.Center,
             modifier = Modifier.width(56.dp),
         )
@@ -273,7 +297,7 @@ fun Stepper(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit,
     }
 }
 
-/** Vertical bar chart drawn on a Canvas. */
+/** Vertical bar chart; each bar springs to its new height when data or the period changes. */
 @Composable
 fun BarChart(
     values: List<Int>,
@@ -282,32 +306,31 @@ fun BarChart(
     barColor: Color = MindColors.Amber,
     height: Dp = 140.dp,
 ) {
+    val track = MindColors.Track
+    val gold = MindColors.Gold
     val max = (values.maxOrNull() ?: 0).coerceAtLeast(1)
-    Canvas(modifier.fillMaxWidth().height(height)) {
-        val n = values.size.coerceAtLeast(1)
-        val slot = size.width / n
-        val barW = (slot * 0.62f).coerceAtLeast(2f)
-        val radius = barW / 2
-        values.forEachIndexed { i, v ->
-            val x = i * slot + (slot - barW) / 2
-            drawRoundRect(
-                color = MindColors.Track,
-                topLeft = Offset(x, 0f),
-                size = Size(barW, size.height),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
-                alpha = 0.45f,
-            )
-            if (v > 0) {
-                val h = (v.toFloat() / max) * size.height
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(if (i == highlight) MindColors.Gold else barColor, barColor.copy(alpha = 0.55f)),
-                        startY = size.height - h, endY = size.height,
-                    ),
-                    topLeft = Offset(x, size.height - h),
-                    size = Size(barW, h),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
-                )
+    key(values.size) {
+        val heights = values.map { v -> animateFloatAsState(v.toFloat() / max, MindMotion.calm(0.001f), label = "bar") }
+        Canvas(modifier.fillMaxWidth().height(height)) {
+            val n = heights.size.coerceAtLeast(1)
+            val slot = size.width / n
+            val barW = (slot * 0.62f).coerceAtLeast(2f)
+            val radius = CornerRadius(barW / 2, barW / 2)
+            heights.forEachIndexed { i, state ->
+                val x = i * slot + (slot - barW) / 2
+                drawRoundRect(color = track, topLeft = Offset(x, 0f), size = Size(barW, size.height), cornerRadius = radius)
+                val h = state.value.coerceIn(0f, 1f) * size.height
+                if (h > 0.5f) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(if (i == highlight) gold else barColor, barColor.copy(alpha = 0.55f)),
+                            startY = size.height - h, endY = size.height,
+                        ),
+                        topLeft = Offset(x, size.height - h),
+                        size = Size(barW, h),
+                        cornerRadius = radius,
+                    )
+                }
             }
         }
     }
@@ -337,8 +360,7 @@ fun DayCircle(letter: String, fill: Color?, border: Color, textColor: Color, mod
         modifier
             .size(36.dp)
             .clip(CircleShape)
-            .background(fill ?: Color.Transparent)
-            .then(Modifier),
+            .background(fill ?: Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(36.dp)) {

@@ -1,6 +1,11 @@
 package com.mindpill.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +30,7 @@ import com.mindpill.app.ui.components.BrainMascot
 import com.mindpill.app.ui.components.rememberNotificationPermissionRequest
 import com.mindpill.app.ui.containerViewModel
 import com.mindpill.app.ui.theme.MindColors
+import com.mindpill.app.ui.theme.MindMotion
 import com.mindpill.app.util.Permissions
 
 private enum class Step { WELCOME, OVERLAY, NOTIFICATIONS, ACCESSIBILITY, USAGE, DONE }
@@ -63,7 +69,16 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 )
             }
         }
-        AnimatedContent(targetState = step, label = "step") { current ->
+        AnimatedContent(
+            targetState = step,
+            transitionSpec = {
+                val forward = steps.indexOf(targetState) >= steps.indexOf(initialState)
+                val dir = if (forward) 1 else -1
+                (slideInHorizontally(MindMotion.offset) { dir * it / 3 } + fadeIn(MindMotion.standard())) togetherWith
+                    (slideOutHorizontally(MindMotion.offset) { -dir * it / 4 } + fadeOut(MindMotion.quick()))
+            },
+            label = "step",
+        ) { current ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 when (current) {
                     Step.WELCOME -> StepContent(

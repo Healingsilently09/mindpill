@@ -97,10 +97,10 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit) {
         if (s.decision.blocked) {
             MindCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lock, null, tint = MindColors.Gold)
+                    Icon(Icons.Rounded.Lock, null, tint = MindColors.Accent)
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Locked now · ${s.decision.reason?.title}", style = MaterialTheme.typography.titleMedium, color = MindColors.Gold)
+                        Text("Locked now · ${s.decision.reason?.title}", style = MaterialTheme.typography.titleMedium, color = MindColors.Accent)
                         val until = s.decision.until?.format(TIME_FORMAT)
                         Text(
                             listOfNotNull(s.decision.detail, until?.let { "until $it" }).joinToString(" · "),

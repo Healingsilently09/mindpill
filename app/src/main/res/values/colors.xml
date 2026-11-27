@@ -10,4 +10,6 @@
     <color name="status_caution">#FFF3B768</color>
     <color name="status_over">#FFE5675B</color>
     <color name="ic_launcher_background">#FF0E0D0B</color>
+    <!-- Window background behind the first frame: day cream, night obsidian (values-night). -->
+    <color name="app_background">#FFF5EFE6</color>
 </resources>
