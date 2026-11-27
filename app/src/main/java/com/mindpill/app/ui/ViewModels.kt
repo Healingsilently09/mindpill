@@ -303,7 +303,13 @@ class ProgressViewModel(private val c: AppContainer) : ViewModel() {
 class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     val settings: StateFlow<AppSettings?> = c.settings.settings.stateIn(this, null)
 
-    fun setDailyLimit(v: Int) = viewModelScope.launch { c.settings.setDailyLimit(v) }
+    /** Saves a new daily limit, then calls [onSaved] (e.g. to refresh the widget with the stored value). */
+    fun setDailyLimit(v: Int, onSaved: () -> Unit = {}) = viewModelScope.launch {
+        c.settings.setDailyLimit(v)
+        onSaved()
+    }
+
+    fun parseDailyLimit(raw: String): Int? = AppSettings.parseDailyLimit(raw)
     fun setPillEnabled(v: Boolean) = viewModelScope.launch { c.settings.setPillEnabled(v) }
     fun setPillSize(v: PillSize) = viewModelScope.launch { c.settings.setPillSize(v) }
     fun setShield(v: Boolean) = viewModelScope.launch { c.settings.setShield(v) }

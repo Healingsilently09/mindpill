@@ -1,0 +1,29 @@
+package com.mindpill.app.data.settings
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DailyLimitTest {
+
+    @Test fun `accepts any whole number in range`() {
+        assertEquals(1, AppSettings.parseDailyLimit("1"))
+        assertEquals(37, AppSettings.parseDailyLimit("37"))
+        assertEquals(999, AppSettings.parseDailyLimit("999"))
+        assertEquals(120, AppSettings.parseDailyLimit("  120 "))
+        assertEquals(7, AppSettings.parseDailyLimit("007"))
+    }
+
+    @Test fun `rejects out of range or non numeric input`() {
+        listOf("", "   ", "0", "1000", "-5", "+5", "12.5", "1,000", "abc", "5a").forEach {
+            assertNull("accepted '$it'", AppSettings.parseDailyLimit(it))
+        }
+    }
+
+    @Test fun `presets and default fall inside the allowed range`() {
+        val range = AppSettings.MIN_LIMIT..AppSettings.MAX_LIMIT
+        assertTrue(AppSettings().dailyLimit in range)
+        AppSettings.LIMIT_PRESETS.forEach { assertTrue("$it out of range", it in range) }
+    }
+}

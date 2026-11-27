@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Frosted-glass pill. Fallback when cross-window blur is unavailable: a denser tint keeps the count readable over busy video.
+  The first layer's rounded shape also defines the outline that the system background blur is clipped to.
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Body: warm obsidian tint -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="100dp" />
+            <gradient android:angle="270" android:startColor="#D92A2520" android:endColor="#EB141210" />
+        </shape>
+    </item>
+    <!-- Sheen: soft light falling from the top edge -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="100dp" />
+            <gradient android:angle="270" android:startColor="#47FFFFFF" android:centerColor="#0DFFFFFF" android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+    <!-- Rim: thin warm-white edge, like light catching glass -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="100dp" />
+            <stroke android:width="1dp" android:color="#66FFE6BD" />
+        </shape>
+    </item>
+</layer-list>

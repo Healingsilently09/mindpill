@@ -45,7 +45,17 @@ data class AppSettings(
     )
 
     companion object {
-        const val MIN_LIMIT = 5
-        const val MAX_LIMIT = 300
+        const val MIN_LIMIT = 1
+        const val MAX_LIMIT = 999
+
+        /** Quick picks offered next to the custom input. */
+        val LIMIT_PRESETS = listOf(10, 20, 30, 50, 75, 100, 150, 200)
+
+        /** Parses a user-typed daily limit; null unless it is a whole number from [MIN_LIMIT] to [MAX_LIMIT]. */
+        fun parseDailyLimit(raw: String): Int? {
+            val text = raw.trim()
+            if (text.isEmpty() || !text.all(Char::isDigit)) return null
+            return text.toIntOrNull()?.takeIf { it in MIN_LIMIT..MAX_LIMIT }
+        }
     }
 }
