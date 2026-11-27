@@ -1,9 +1,11 @@
 package com.mindpill.app.ui.theme
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -76,5 +78,8 @@ private val typography = Typography().run {
 
 @Composable
 fun MindPillTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+    MaterialTheme(colorScheme = scheme, typography = typography) {
+        // Default to light text everywhere, even outside a Surface.
+        CompositionLocalProvider(LocalContentColor provides MindColors.TextPrimary, content = content)
+    }
 }

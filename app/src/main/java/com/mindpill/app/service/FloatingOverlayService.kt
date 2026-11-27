@@ -68,7 +68,11 @@ class FloatingOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WindowManager::class.java)
-        startAsForeground()
+        if (runCatching { startAsForeground() }.isFailure) {
+            // Android refused the foreground start (e.g. background-start limits); try again later.
+            stopSelf()
+            return
+        }
 
         val container = appContainer
         val today = flow {

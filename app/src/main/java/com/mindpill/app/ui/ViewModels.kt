@@ -167,9 +167,10 @@ class BattleViewModel(private val c: AppContainer) : ViewModel() {
     private val date = dateFlow()
 
     private val summaries: Flow<Map<LocalDate, DaySummary>> = combine(c.challenges.runs, date) { runs, today ->
-        runs.filter { it.status == ChallengeStatus.ACTIVE }.minOfOrNull { it.startDay } ?: today
-    }.distinctUntilChanged().flatMapLatest { from ->
-        c.usage.observeReels(from, LocalDate.now().plusDays(1)).map { StatsAggregator.summaries(it, ZoneId.systemDefault()) }
+        val from = runs.filter { it.status == ChallengeStatus.ACTIVE }.minOfOrNull { it.startDay } ?: today
+        from to today
+    }.distinctUntilChanged().flatMapLatest { (from, today) ->
+        c.usage.observeReels(from, today).map { StatsAggregator.summaries(it, ZoneId.systemDefault()) }
     }
 
     val state: StateFlow<BattleState> = combine(date, c.settings.settings, c.usage.observeDayTotals(), c.challenges.runs, summaries) { today, s, totals, runs, sums ->
