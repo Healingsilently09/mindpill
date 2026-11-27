@@ -1,7 +1,7 @@
 # MindPill
 
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-3-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-3-orange.svg?style=flat-square)](#contributors)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 **Scroll on purpose.** MindPill is a 100% offline, zero-ads, privacy-first Android app that counts your Instagram Reels and YouTube Shorts, locks the feeds when you ask it to, and shields you from 18+ content.
@@ -9,6 +9,26 @@
 - **No INTERNET permission.** The manifest strips every network permission, so nothing can leave the device.
 - **On-device only.** Counts, schedules and Shield lists live in Room and DataStore. They're excluded from cloud backups and device transfer.
 - **No ads, no account, no analytics.**
+
+## Contributors
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Healingsilently09"><img src="https://avatars.githubusercontent.com/u/350434248?v=4&s=100" width="100px;" alt="Healingsilently09"/><br /><sub><b>Healingsilently09</b></sub></a><br /><sub>Product Lead</sub><br /><a href="#ideas-Healingsilently09" title="Ideas, Planning, & Feedback">🤔</a> <a href="#projectManagement-Healingsilently09" title="Project Management">📆</a> <a href="#design-Healingsilently09" title="Design">🎨</a> <a href="#maintenance-Healingsilently09" title="Maintenance">🚧</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://claude.com/claude-code"><img src="https://www.google.com/s2/favicons?domain=claude.ai&sz=128" width="100px;" alt="Claude"/><br /><sub><b>Claude</b></sub></a><br /><sub>Cloud Coder</sub><br /><a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Code">💻</a> <a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Tests">⚠️</a> <a href="#infra-claude" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Documentation">📖</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://antigravity.google"><img src="https://www.google.com/s2/favicons?domain=antigravity.google&sz=128" width="100px;" alt="Antigravity"/><br /><sub><b>Antigravity</b></sub></a><br /><sub>Jarvis - Architecture</sub><br /><a href="#ideas-antigravity" title="Ideas, Planning, & Feedback">🤔</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
 
 ## Features
 
@@ -63,27 +83,3 @@ Stack: Kotlin 2.0, Jetpack Compose (Material 3), Room, DataStore, AGP 8.7, Gradl
 ## Notes
 
 Instagram and YouTube change their view ids from time to time. The ids MindPill looks for are listed in one place, `service/SurfaceIds.kt`, so they're easy to update.
-
-## Contributors ✨
-
-Thanks goes to these wonderful people and tools ([emoji key](https://allcontributors.org/docs/en/emoji-key)):
-
-<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
-<!-- prettier-ignore-start -->
-<!-- markdownlint-disable -->
-<table>
-  <tbody>
-    <tr>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Healingsilently09"><img src="https://avatars.githubusercontent.com/u/350434248?v=4&s=100" width="100px;" alt="Healingsilently09"/><br /><sub><b>Healingsilently09</b></sub></a><br /><a href="#ideas-Healingsilently09" title="Ideas, Planning, & Feedback">🤔</a> <a href="#design-Healingsilently09" title="Design">🎨</a> <a href="#projectManagement-Healingsilently09" title="Project Management">📆</a> <a href="#maintenance-Healingsilently09" title="Maintenance">🚧</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://claude.com/claude-code"><img src="https://www.google.com/s2/favicons?domain=claude.ai&sz=128" width="100px;" alt="Claude"/><br /><sub><b>Claude</b></sub></a><br /><a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Code">💻</a> <a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Tests">⚠️</a> <a href="#infra-claude" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Documentation">📖</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://antigravity.google"><img src="https://www.google.com/s2/favicons?domain=antigravity.google&sz=128" width="100px;" alt="Antigravity"/><br /><sub><b>Antigravity</b></sub></a><br /><a href="#code-antigravity" title="Code">💻</a></td>
-    </tr>
-  </tbody>
-</table>
-
-<!-- markdownlint-restore -->
-<!-- prettier-ignore-end -->
-
-<!-- ALL-CONTRIBUTORS-LIST:END -->
-
-This project follows the [all-contributors](https://github.com/all-contributors/all-contributors) specification. Contributions of any kind welcome!

@@ -14,18 +14,20 @@
     {
       "login": "Healingsilently09",
       "name": "Healingsilently09",
-      "avatar_url": "https://avatars.githubusercontent.com/u/350434248?v=4",
+      "role": "Product Lead",
+      "avatar_url": "https://avatars.githubusercontent.com/u/350434248?v=4&s=100",
       "profile": "https://github.com/Healingsilently09",
       "contributions": [
         "ideas",
-        "design",
         "projectManagement",
+        "design",
         "maintenance"
       ]
     },
     {
       "login": "claude",
       "name": "Claude",
+      "role": "Cloud Coder",
       "avatar_url": "https://www.google.com/s2/favicons?domain=claude.ai&sz=128",
       "profile": "https://claude.com/claude-code",
       "contributions": [
@@ -38,11 +40,13 @@
     {
       "login": "antigravity",
       "name": "Antigravity",
+      "role": "Jarvis - Architecture",
       "avatar_url": "https://www.google.com/s2/favicons?domain=antigravity.google&sz=128",
       "profile": "https://antigravity.google",
       "contributions": [
-        "code"
+        "ideas"
       ]
     }
-  ]
+  ],
+  "contributorTemplate": "<a href=\"<%= contributor.profile %>\"><img src=\"<%= contributor.avatar_url %>\" width=\"<%= options.imageSize %>px;\" alt=\"<%= contributor.name %>\"/><br /><sub><b><%= contributor.name %></b></sub></a><br /><sub><%= contributor.role %></sub>"
 }
