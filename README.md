@@ -6,6 +6,26 @@
 - **On-device only.** Counts, schedules and Shield lists live in Room and DataStore. They're excluded from cloud backups and device transfer.
 - **No ads, no account, no analytics.**
 
+## Built By
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Healingsilently09"><img src="https://avatars.githubusercontent.com/u/350434248?v=4&s=100" width="100px;" alt="Healingsilently09"/><br /><sub><b>Healingsilently09</b></sub></a><br /><sub>Product Lead</sub><br /><a href="#ideas-Healingsilently09" title="Ideas, Planning, & Feedback">🤔</a> <a href="#projectManagement-Healingsilently09" title="Project Management">📆</a> <a href="#design-Healingsilently09" title="Design">🎨</a> <a href="#maintenance-Healingsilently09" title="Maintenance">🚧</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://claude.com/claude-code"><img src="https://www.google.com/s2/favicons?domain=claude.ai&sz=128" width="100px;" alt="Claude"/><br /><sub><b>Claude</b></sub></a><br /><sub>Cloud Coder</sub><br /><a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Code">💻</a> <a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Tests">⚠️</a> <a href="#infra-claude" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="https://github.com/Healingsilently09/mindpill/commits?author=noreply@anthropic.com" title="Documentation">📖</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://antigravity.google"><img src="https://www.google.com/s2/favicons?domain=antigravity.google&sz=128" width="100px;" alt="Antigravity"/><br /><sub><b>Antigravity</b></sub></a><br /><sub>Architecture</sub><br /><a href="#ideas-antigravity" title="Ideas, Planning, & Feedback">🤔</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
+
 ## Features
 
 | Tab | What it does |
