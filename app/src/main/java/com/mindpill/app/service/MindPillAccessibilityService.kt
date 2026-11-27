@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -17,18 +19,20 @@ import com.mindpill.app.LiveState
 import com.mindpill.app.appContainer
 import com.mindpill.app.data.settings.AppSettings
 import com.mindpill.app.domain.BlockEngine
+import com.mindpill.app.domain.IdleTickerGate
 import com.mindpill.app.domain.LongVideoDetector
 import com.mindpill.app.domain.LongVideoPolicy
-import com.mindpill.app.domain.WatchKind
 import com.mindpill.app.domain.Platform
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.ShieldMatcher
 import com.mindpill.app.domain.SwipeCounter
+import com.mindpill.app.domain.WatchKind
 import com.mindpill.app.domain.WatchSegment
 import com.mindpill.app.domain.WatchTimeTracker
 import com.mindpill.app.widget.MindPillWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -36,24 +40,34 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.util.ArrayDeque
 
 /**
- * Counts Reels/Shorts swipes and watch time, enforces Block locks, and runs the 18+ Shield
- * over browser address bars, titles and in-app web views. All processing is on-device.
+ * Counts Reels/Shorts swipes and watch time, tracks long-form YouTube separately, enforces Block
+ * locks, and runs the 18+ Shield over browser address bars, titles and in-app web views.
+ * All processing is on-device.
+ *
+ * Battery: no timers run unless the screen is on and a tracked feed or video is visible
+ * ([IdleTickerGate]); events from untracked apps are dropped at the door; Shield scans run one at
+ * a time off the main thread; every traversed node is recycled.
  */
 class MindPillAccessibilityService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
+
+    /** One Shield scan at a time, off the main thread (node IPC and matching). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val shieldDispatcher = Dispatchers.Default.limitedParallelism(1)
+    private var shieldJob: Job? = null
+
     private lateinit var container: AppContainer
     private lateinit var overlay: BlockOverlayController
 
     @Volatile private var settings = AppSettings()
     @Volatile private var schedules: List<Schedule> = emptyList()
-    private var shield: ShieldMatcher = ShieldMatcher.withBuiltIns()
+    @Volatile private var shield: ShieldMatcher = ShieldMatcher.withBuiltIns()
 
     private val swipeCounter = SwipeCounter()
     private val watchTracker = WatchTimeTracker()
@@ -64,16 +78,30 @@ class MindPillAccessibilityService : AccessibilityService() {
     private var pendingSurfaceCheck: Platform? = null
     private var lastSurfaceCheckAt = 0L
     private val lastShieldScanAt = HashMap<String, Long>()
-    private var shieldQuietUntil = 0L
+    @Volatile private var shieldQuietUntil = 0L
     private var blockQuietUntil = 0L
-    private var lastDay: LocalDate = LocalDate.now()
+
+    private var screenOn = true
+    private val tickerGate = IdleTickerGate()
     private var tickerJob: Job? = null
 
-    private val screenReceiver = object : BroadcastReceiver() {
+    private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                setSurface(null)
-                setLongVideo(false)
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOn = false
+                    setSurface(null)
+                    setLongVideo(false)
+                    updateTicker()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true
+                    // The next event from a feed re-detects the surface and restarts the ticker.
+                    updateTicker()
+                }
+                // Midnight and clock changes: refresh the widget without any polling.
+                Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
+                    MindPillWidgetProvider.requestUpdate(this@MindPillAccessibilityService)
             }
         }
     }
@@ -93,6 +121,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         container = appContainer
         overlay = BlockOverlayController(this)
         LiveState.accessibilityConnected.value = true
+        screenOn = getSystemService(PowerManager::class.java)?.isInteractive ?: true
 
         scope.launch {
             container.settings.settings.collect { s ->
@@ -105,28 +134,36 @@ class MindPillAccessibilityService : AccessibilityService() {
             }
         }
         scope.launch { container.schedules.schedules.collect { schedules = it } }
-        tickerJob = scope.launch {
-            while (isActive) {
-                delay(TICK_MS)
-                onTick()
-            }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
-        ContextCompat.registerReceiver(this, screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // No ticker yet: it starts only when a tracked feed or video becomes visible.
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+        val type = event.eventType
 
         val platform = Platform.fromPackage(pkg)
         if (platform != null) {
             handleSocialEvent(event, platform)
-        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isTransientPackage(pkg)) {
+            if (settings.shieldEnabled) maybeScanShield(event, pkg, type) // in-app browsers inside IG/YT
+            return
+        }
+
+        // Untracked app. The only thing worth doing cheaply: notice we left a feed.
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isTransientPackage(pkg)) {
             setSurface(null)
             setLongVideo(false)
         }
-        if (settings.shieldEnabled) handleShield(event, pkg)
+        if (settings.shieldEnabled) maybeScanShield(event, pkg, type)
     }
 
     // ---- Reels / Shorts ---------------------------------------------------------------------
@@ -134,7 +171,9 @@ class MindPillAccessibilityService : AccessibilityService() {
     private fun handleSocialEvent(event: AccessibilityEvent, platform: Platform) {
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                val viewId = event.source?.viewIdResourceName
+                val source = event.source
+                val viewId = source?.viewIdResourceName
+                source?.recycleCompat()
                 val className = event.className?.toString().orEmpty()
                 val fromPager = SurfaceIds.isReelPager(platform, viewId) ||
                     (surface == platform && (className.contains("ViewPager") || className.contains("RecyclerView")))
@@ -146,6 +185,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                 val now = System.currentTimeMillis()
                 if (swipeCounter.onScroll(platform, event.fromIndex, event.toIndex, now)) onReelCounted(platform, now)
             }
+            // Content changes are noisy; they only schedule one throttled surface check.
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> requestSurfaceCheck(platform)
         }
@@ -160,9 +200,13 @@ class MindPillAccessibilityService : AccessibilityService() {
 
     private fun isReelSurfaceVisible(platform: Platform): Boolean {
         val root = rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != platform.packageName) return false
-        return SurfaceIds.containerIds(platform).any { id ->
-            root.findAccessibilityNodeInfosByViewId(id).orEmpty().any { it.isVisibleToUser }
+        return try {
+            root.packageName?.toString() == platform.packageName &&
+                SurfaceIds.containerIds(platform).any { id ->
+                    root.findAccessibilityNodeInfosByViewId(id).anyThenRecycle { it.isVisibleToUser }
+                }
+        } finally {
+            root.recycleCompat()
         }
     }
 
@@ -176,6 +220,7 @@ class MindPillAccessibilityService : AccessibilityService() {
             if (settings.pillEnabled) FloatingOverlayService.start(this)
             enforceBlocks(platform)
         }
+        updateTicker()
     }
 
     // ---- YouTube long-form videos ----------------------------------------------------------
@@ -183,16 +228,20 @@ class MindPillAccessibilityService : AccessibilityService() {
     /** True when YouTube's regular player is on screen and expanded (watch page or fullscreen). */
     private fun isLongVideoVisible(): Boolean {
         val root = rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != Platform.YOUTUBE.packageName) return false
-        val screenWidth = resources.displayMetrics.widthPixels
-        val bounds = Rect()
-        return SurfaceIds.longVideoPlayerIds().any { id ->
-            root.findAccessibilityNodeInfosByViewId(id).orEmpty().any { node ->
-                node.isVisibleToUser && run {
-                    node.getBoundsInScreen(bounds)
-                    LongVideoDetector.isExpandedPlayer(bounds.width(), screenWidth)
+        return try {
+            if (root.packageName?.toString() != Platform.YOUTUBE.packageName) return false
+            val screenWidth = resources.displayMetrics.widthPixels
+            val bounds = Rect()
+            SurfaceIds.longVideoPlayerIds().any { id ->
+                root.findAccessibilityNodeInfosByViewId(id).anyThenRecycle { node ->
+                    node.isVisibleToUser && run {
+                        node.getBoundsInScreen(bounds)
+                        LongVideoDetector.isExpandedPlayer(bounds.width(), screenWidth)
+                    }
                 }
             }
+        } finally {
+            root.recycleCompat()
         }
     }
 
@@ -201,6 +250,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         longVideo = active
         longTracker.update(if (active) Platform.YOUTUBE else null, System.currentTimeMillis())?.let(::saveWatch)
         if (active) enforceLongVideoLimit()
+        updateTicker()
     }
 
     private fun enforceLongVideoLimit() {
@@ -257,6 +307,28 @@ class MindPillAccessibilityService : AccessibilityService() {
         scope.launch(Dispatchers.IO) { container.usage.recordWatch(segment) }
     }
 
+    // ---- Idle-aware ticker -----------------------------------------------------------------
+
+    /** Starts the 30 s ticker only while the screen is on and a feed/video is visible; stops it otherwise. */
+    private fun updateTicker() {
+        when (tickerGate.update(screenOn, surface != null, longVideo)) {
+            IdleTickerGate.Transition.START -> {
+                tickerJob?.cancel()
+                tickerJob = scope.launch {
+                    while (isActive) {
+                        delay(TICK_MS)
+                        onTick()
+                    }
+                }
+            }
+            IdleTickerGate.Transition.STOP -> {
+                tickerJob?.cancel()
+                tickerJob = null
+            }
+            IdleTickerGate.Transition.NONE -> Unit
+        }
+    }
+
     private fun onTick() {
         val now = System.currentTimeMillis()
         watchTracker.flush(now)?.let(::saveWatch)
@@ -267,74 +339,97 @@ class MindPillAccessibilityService : AccessibilityService() {
         if (longVideo) {
             if (isLongVideoVisible()) enforceLongVideoLimit() else setLongVideo(false)
         }
-        val today = LocalDate.now()
-        if (today != lastDay) {
-            lastDay = today
-            MindPillWidgetProvider.requestUpdate(this)
-        }
     }
 
     // ---- 18+ Shield -------------------------------------------------------------------------
 
-    private fun handleShield(event: AccessibilityEvent, pkg: String) {
-        val nowUp = SystemClock.uptimeMillis()
-        if (nowUp < shieldQuietUntil || overlay.isShowing) return
+    /**
+     * Cheap, main-thread triage; the window scan itself runs on [shieldDispatcher].
+     * Non-browser apps are only scanned on window changes (to find in-app web views) or when the
+     * event itself comes from a web view; their content-change noise is ignored.
+     */
+    private fun maybeScanShield(event: AccessibilityEvent, pkg: String, type: Int) {
         if (isTransientPackage(pkg)) return
-
-        val type = event.eventType
         val isBrowser = SurfaceIds.browserUrlBars.containsKey(pkg)
         val className = event.className?.toString().orEmpty()
-        val looksLikeWeb = className.contains("WebView") || className.contains("webkit")
-        val urgent = type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
-        if (!isBrowser && !looksLikeWeb && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val fromWebView = className.contains("WebView") || className.contains("webkit")
+        val windowChange = type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (!isBrowser && !fromWebView && !windowChange) return
 
+        val nowUp = SystemClock.uptimeMillis()
+        if (nowUp < shieldQuietUntil || overlay.isShowing) return
+        val urgent = windowChange || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
         val last = lastShieldScanAt[pkg] ?: 0L
         if (!urgent && nowUp - last < SHIELD_SCAN_MS) return
+        if (!urgent && shieldJob?.isActive == true) return
         lastShieldScanAt[pkg] = nowUp
 
-        val candidates = ArrayList<CharSequence>(8)
-        event.text?.let { candidates.addAll(it.filterNotNull()) }
-        event.contentDescription?.let(candidates::add)
-        val root = rootInActiveWindow
-        if (root != null && root.packageName?.toString() == pkg) {
-            if (isBrowser) {
-                for (id in SurfaceIds.urlBarIds(pkg)) {
-                    root.findAccessibilityNodeInfosByViewId(id).orEmpty().forEach { node ->
-                        node.text?.let(candidates::add)
-                    }
-                }
-            }
-            collectWebViewTitles(root, candidates)
-        }
+        // Copy what we need now: the event object is recycled as soon as this callback returns.
+        val texts = ArrayList<String>(4)
+        event.text?.forEach { it?.let { t -> texts.add(t.toString()) } }
+        event.contentDescription?.let { texts.add(it.toString()) }
+        val matcher = shield
 
-        for (text in candidates) {
-            val match = shield.match(text.toString())
-            if (match != null) {
-                triggerShield()
-                return
+        shieldJob?.cancel()
+        shieldJob = scope.launch(shieldDispatcher) {
+            scanWindow(pkg, isBrowser, texts)
+            if (texts.any { matcher.match(it) != null }) {
+                withContext(Dispatchers.Main.immediate) { triggerShield() }
             }
         }
     }
 
-    /** Bounded breadth-first scan for WebView nodes; their text is usually the page title or URL. */
-    private fun collectWebViewTitles(root: AccessibilityNodeInfo, out: MutableList<CharSequence>) {
+    /** Collects the address bar (browsers) and web-view titles of the active window. Background thread. */
+    private fun scanWindow(pkg: String, isBrowser: Boolean, out: MutableList<String>) {
+        val root = rootInActiveWindow ?: return
+        try {
+            if (root.packageName?.toString() != pkg) return
+            if (isBrowser) {
+                for (id in SurfaceIds.urlBarIds(pkg)) {
+                    root.findAccessibilityNodeInfosByViewId(id)?.forEach { node ->
+                        node.text?.let { out.add(it.toString()) }
+                        node.recycleCompat()
+                    }
+                }
+            }
+            collectWebViewTitles(root, out)
+        } finally {
+            root.recycleCompat()
+        }
+    }
+
+    /**
+     * Bounded breadth-first scan for WebView nodes; their text is usually the page title or URL.
+     * Every child obtained here is recycled exactly once (the caller owns [root]).
+     */
+    private fun collectWebViewTitles(root: AccessibilityNodeInfo, out: MutableList<String>) {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < MAX_NODES) {
-            val node = queue.poll() ?: break
-            visited++
-            val cls = node.className?.toString().orEmpty()
-            if (cls.contains("WebView")) {
-                node.text?.let(out::add)
-                node.contentDescription?.let(out::add)
-                continue
+        try {
+            while (queue.isNotEmpty() && visited < MAX_NODES) {
+                val node = queue.poll() ?: break
+                visited++
+                try {
+                    val cls = node.className?.toString().orEmpty()
+                    if (cls.contains("WebView")) {
+                        node.text?.let { out.add(it.toString()) }
+                        node.contentDescription?.let { out.add(it.toString()) }
+                    } else {
+                        for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+                    }
+                } finally {
+                    if (node !== root) node.recycleCompat()
+                }
             }
-            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+        } finally {
+            // Nodes left over when the scan hit its bound.
+            while (queue.isNotEmpty()) queue.poll()?.let { if (it !== root) it.recycleCompat() }
         }
     }
 
     private fun triggerShield() {
+        if (SystemClock.uptimeMillis() < shieldQuietUntil || overlay.isShowing) return
         shieldQuietUntil = SystemClock.uptimeMillis() + SHIELD_QUIET_MS
         performGlobalAction(GLOBAL_ACTION_BACK)
         overlay.showShield(if (settings.shieldStrict) STRICT_SECONDS else 0)
@@ -369,8 +464,10 @@ class MindPillAccessibilityService : AccessibilityService() {
         }
         handler.removeCallbacksAndMessages(null)
         if (::overlay.isInitialized) overlay.dismiss()
-        runCatching { unregisterReceiver(screenReceiver) }
+        runCatching { unregisterReceiver(systemReceiver) }
         tickerJob?.cancel()
+        tickerGate.reset()
+        shieldJob?.cancel()
         LiveState.activeSurface.value = null
         LiveState.accessibilityConnected.value = false
     }
@@ -384,4 +481,23 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val MAX_NODES = 400
         const val STRICT_SECONDS = 30
     }
+}
+
+/** Returns nodes to the system pool on Android 12L and older (a no-op from Android 13). */
+internal fun AccessibilityNodeInfo.recycleCompat() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        @Suppress("DEPRECATION")
+        recycle()
+    }
+}
+
+/** True if any node matches; every node in the list is recycled exactly once either way. */
+internal inline fun List<AccessibilityNodeInfo>?.anyThenRecycle(predicate: (AccessibilityNodeInfo) -> Boolean): Boolean {
+    if (this == null) return false
+    var hit = false
+    for (node in this) {
+        if (!hit && predicate(node)) hit = true
+        node.recycleCompat()
+    }
+    return hit
 }

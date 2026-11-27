@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -45,30 +46,69 @@ import kotlinx.coroutines.delay
 const val STRICT_GATE_SECONDS = 30
 
 /**
- * Strict Lock: any action that weakens protection must wait through a breathing countdown.
- * Call [request]; the action runs immediately when the gate is off.
+ * The stored Settings & Lock PIN hash (null when no PIN is set), provided app-wide so every gate
+ * can ask for it.
  */
-class StrictGate internal constructor(private val enabled: Boolean, private val open: (String, () -> Unit) -> Unit) {
+val LocalLockPin = staticCompositionLocalOf<String?> { null }
+
+/**
+ * Protection gate for any action that weakens protection (turning off blocks, Strict Lock, the
+ * 18+ Shield or Uninstall Protection, raising limits, removing entries).
+ *
+ * Steps, in order: the breathing countdown when [enabled] (Strict Lock), then the 4-digit PIN when
+ * one is set. With neither, the action runs immediately.
+ */
+class StrictGate internal constructor(
+    private val countdown: Boolean,
+    private val pin: Boolean,
+    private val open: (String, () -> Unit, GateStep) -> Unit,
+) {
     fun request(label: String, action: () -> Unit) {
-        if (enabled) open(label, action) else action()
+        when {
+            countdown -> open(label, action, GateStep.COUNTDOWN)
+            pin -> open(label, action, GateStep.PIN)
+            else -> action()
+        }
     }
 }
 
+enum class GateStep { COUNTDOWN, PIN }
+
+private data class PendingGate(val label: String, val action: () -> Unit, val step: GateStep)
+
 @Composable
 fun rememberStrictGate(enabled: Boolean, seconds: Int = STRICT_GATE_SECONDS): StrictGate {
-    var pending by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
-    pending?.let { (label, action) ->
-        BreathingGateDialog(
-            title = label,
-            seconds = seconds,
-            onUnlock = {
-                pending = null
-                action()
-            },
-            onCancel = { pending = null },
-        )
+    val pinHash = LocalLockPin.current
+    var pending by remember { mutableStateOf<PendingGate?>(null) }
+    pending?.let { p ->
+        when (p.step) {
+            GateStep.COUNTDOWN -> BreathingGateDialog(
+                title = p.label,
+                seconds = seconds,
+                onUnlock = {
+                    if (pinHash != null) {
+                        pending = p.copy(step = GateStep.PIN)
+                    } else {
+                        pending = null
+                        p.action()
+                    }
+                },
+                onCancel = { pending = null },
+            )
+            GateStep.PIN -> PinVerifyDialog(
+                title = p.label,
+                pinHash = pinHash.orEmpty(),
+                onVerified = {
+                    pending = null
+                    p.action()
+                },
+                onCancel = { pending = null },
+            )
+        }
     }
-    return remember(enabled) { StrictGate(enabled) { label, action -> pending = label to action } }
+    return remember(enabled, pinHash) {
+        StrictGate(countdown = enabled, pin = pinHash != null) { label, action, step -> pending = PendingGate(label, action, step) }
+    }
 }
 
 @Composable

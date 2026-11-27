@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Uninstall Protection only. MindPill requests NO device policies: no wipe-data, no force-lock,
+  no password rules, no camera or keyguard control. An active admin with an empty policy list
+  simply cannot be uninstalled until it is deactivated, which the user can always do.
+-->
+<device-admin>
+    <uses-policies />
+</device-admin>

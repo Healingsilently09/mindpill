@@ -330,6 +330,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun setOnboardingDone(v: Boolean) = viewModelScope.launch { c.settings.setOnboardingDone(v) }
     fun setThemeMode(v: ThemeMode) = viewModelScope.launch { c.settings.setThemeMode(v) }
     fun setLongVideoLimit(on: Boolean) = viewModelScope.launch { c.settings.setLongVideoLimit(on) }
+    fun setLockPinHash(hash: String?) = viewModelScope.launch { c.settings.setLockPinHash(hash) }
     fun setLongVideoMinutes(v: Int) = viewModelScope.launch { c.settings.setLongVideoMinutes(v) }
 
     /** Returns false when the keyword is empty after normalisation. */

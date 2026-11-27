@@ -8,4 +8,6 @@
     <string name="notification_channel_description">Silent notification that keeps the floating Brain pill available.</string>
     <string name="notification_title">MindPill is with you</string>
     <string name="notification_text">Counting mindfully. Tap to open.</string>
+    <string name="device_admin_label">MindPill Uninstall Protection</string>
+    <string name="device_admin_description">Stops MindPill from being uninstalled on impulse. MindPill uses no admin powers: it cannot wipe, lock or control your phone. Turn it off any time in MindPill\'s Settings.</string>
 </resources>

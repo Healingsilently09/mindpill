@@ -44,6 +44,7 @@ class SettingsRepository(context: Context) {
         val themeMode = stringPreferencesKey("theme_mode")
         val longLimit = booleanPreferencesKey("long_video_limit")
         val longMinutes = intPreferencesKey("long_video_minutes")
+        val lockPinHash = stringPreferencesKey("lock_pin_hash")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -69,6 +70,7 @@ class SettingsRepository(context: Context) {
             firstUseEpochDay = p[Keys.firstUseDay] ?: d.firstUseEpochDay,
             longVideoLimitEnabled = p[Keys.longLimit] ?: d.longVideoLimitEnabled,
             longVideoLimitMinutes = p[Keys.longMinutes] ?: d.longVideoLimitMinutes,
+            lockPinHash = p[Keys.lockPinHash],
             themeMode = p[Keys.themeMode]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.themeMode,
         )
     }.distinctUntilChanged()
@@ -108,6 +110,11 @@ class SettingsRepository(context: Context) {
     suspend fun setOnboardingDone(v: Boolean) = edit { it[Keys.onboardingDone] = v }
     suspend fun setThemeMode(v: ThemeMode) = edit { it[Keys.themeMode] = v.name }
     suspend fun setLongVideoLimit(v: Boolean) = edit { it[Keys.longLimit] = v }
+
+    /** Stores the PIN's salted hash (never the PIN itself); null removes the PIN. */
+    suspend fun setLockPinHash(hash: String?) = edit {
+        if (hash == null) it.remove(Keys.lockPinHash) else it[Keys.lockPinHash] = hash
+    }
     suspend fun setLongVideoMinutes(v: Int) = edit {
         it[Keys.longMinutes] = v.coerceIn(AppSettings.MIN_LONG_MINUTES, AppSettings.MAX_LONG_MINUTES)
     }

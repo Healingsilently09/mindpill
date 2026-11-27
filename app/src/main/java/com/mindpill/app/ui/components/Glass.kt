@@ -5,13 +5,10 @@ package com.mindpill.app.ui.components
 import android.app.ActivityManager
 import android.os.Build
 import android.view.WindowManager
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
@@ -22,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -231,12 +229,20 @@ fun DialogBackdropBlur(radius: Dp = 28.dp) {
 @Composable
 fun GlassDialogContent(content: @Composable () -> Unit) {
     DialogBackdropBlur()
-    val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+    // The entrance is draw-only (graphics layer), never a layout animation: dialog windows wrap
+    // their content, so a size-changing entrance would make the window re-measure repeatedly.
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, MindMotion.bouncy(0.001f)) }
     val outer = LocalGlassBlur.current
     CompositionLocalProvider(LocalGlassBlur provides GlassBlur(state = null, enabled = outer.enabled)) {
-        AnimatedVisibility(
-            visibleState = shown,
-            enter = fadeIn(MindMotion.quick()) + scaleIn(MindMotion.bouncy(), initialScale = 0.9f),
+        Box(
+            Modifier.graphicsLayer {
+                val t = appear.value
+                alpha = t.coerceIn(0f, 1f)
+                val s = 0.9f + 0.1f * t
+                scaleX = s
+                scaleY = s
+            },
         ) { content() }
     }
 }

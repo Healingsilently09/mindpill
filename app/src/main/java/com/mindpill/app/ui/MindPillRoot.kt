@@ -68,6 +68,7 @@ import com.mindpill.app.ui.components.GlassBackground
 import com.mindpill.app.ui.components.GlassBlur
 import com.mindpill.app.ui.components.GlassLayer
 import com.mindpill.app.ui.components.LocalGlassBlur
+import com.mindpill.app.ui.components.LocalLockPin
 import com.mindpill.app.ui.components.fluidPress
 import com.mindpill.app.ui.components.glass
 import com.mindpill.app.ui.components.glassSource
@@ -110,7 +111,9 @@ fun MindPillRoot() {
         GlassBackground {
             val loaded = settings ?: return@GlassBackground
             val start = remember { if (loaded.onboardingDone) Tab.TODAY.route else ONBOARDING }
-            AppNavigation(start)
+            CompositionLocalProvider(LocalLockPin provides loaded.lockPinHash) {
+                AppNavigation(start)
+            }
         }
       }
     }

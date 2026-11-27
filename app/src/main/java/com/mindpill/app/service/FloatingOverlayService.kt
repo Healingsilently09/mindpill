@@ -34,13 +34,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import com.mindpill.app.util.dateChanges
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 import kotlin.math.abs
 
 /**
@@ -67,17 +67,26 @@ class FloatingOverlayService : Service() {
         }
 
         val container = appContainer
-        val today = flow {
-            while (true) {
-                emit(LocalDate.now())
-                delay(60_000)
-            }
-        }.distinctUntilChanged()
-        val count = today.flatMapLatest { container.usage.observeCount(it) }
 
+        // Idle cost is zero: nothing is observed until Reels/Shorts appear. While they are visible the
+        // pill tracks settings and today's count; the date comes from system broadcasts, not polling.
         scope.launch {
-            combine(LiveState.activeSurface, container.settings.settings, count) { surface, s, c -> Triple(surface, s, c) }
-                .collect { (surface, s, c) -> render(surface, s, c) }
+            LiveState.activeSurface
+                .flatMapLatest { surface ->
+                    if (surface == null) {
+                        flowOf(null)
+                    } else {
+                        val count = dateChanges().flatMapLatest { container.usage.observeCount(it) }
+                        combine(container.settings.settings, count) { s, c -> Triple(surface, s, c) }
+                    }
+                }
+                .collect { state ->
+                    if (state == null) hidePill() else render(state.first, state.second, state.third)
+                }
+        }
+        // Stop the service as soon as the pill is switched off, even while no feed is open.
+        scope.launch {
+            container.settings.settings.map { it.pillEnabled }.distinctUntilChanged().collect { if (!it) stopSelf() }
         }
     }
 

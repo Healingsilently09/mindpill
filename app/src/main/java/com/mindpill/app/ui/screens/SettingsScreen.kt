@@ -34,7 +34,13 @@ import com.mindpill.app.ui.components.*
 import com.mindpill.app.ui.containerViewModel
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.ui.theme.color
+import com.mindpill.app.util.DeviceAdmin
 import com.mindpill.app.util.Permissions
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import com.mindpill.app.widget.MindPillWidgetProvider
 import kotlin.math.roundToInt
 
@@ -46,6 +52,22 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
     val context = LocalContext.current
     val gate = rememberStrictGate(s.strictLock)
     val shieldGate = rememberStrictGate(s.strictLock || s.shieldStrict)
+    // Turning Uninstall Protection off always takes the breathing countdown (plus the PIN, if set).
+    val adminGate = rememberStrictGate(enabled = true)
+    var adminActive by remember { mutableStateOf(DeviceAdmin.isActive(context)) }
+    val adminLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        adminActive = DeviceAdmin.isActive(context)
+    }
+    var settingPin by remember { mutableStateOf(false) }
+    if (settingPin) {
+        PinSetupDialog(
+            onSet = { hash ->
+                vm.setLockPinHash(hash)
+                settingPin = false
+            },
+            onCancel = { settingPin = false },
+        )
+    }
 
     var overlayOk by remember { mutableStateOf(false) }
     var accessibilityOk by remember { mutableStateOf(false) }
@@ -56,6 +78,7 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
         overlayOk = Permissions.canDrawOverlays(context)
         accessibilityOk = Permissions.isAccessibilityEnabled(context)
         usageOk = Permissions.hasUsageAccess(context)
+        adminActive = DeviceAdmin.isActive(context)
         notificationsOk = Permissions.hasNotificationPermission(context)
         onPauseOrDispose { }
     }
@@ -197,6 +220,55 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
             PermissionRow("Usage access", "App time on Progress (optional)", usageOk) { context.startActivity(Permissions.usageAccessSettingsIntent()) }
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onRunWizard, modifier = Modifier.fillMaxWidth()) { Text("Run setup wizard") }
+        }
+
+        // Uninstall Protection (policy-free device admin)
+        MindCard {
+            ToggleRow(
+                Icons.Rounded.AdminPanelSettings, "Uninstall Protection",
+                if (adminActive) "On · MindPill can't be uninstalled until you switch this off"
+                else "Off · Device Admin stops impulsive uninstalls (no other admin powers)",
+                adminActive,
+                { on ->
+                    if (on) {
+                        adminLauncher.launch(DeviceAdmin.enableIntent(context))
+                    } else {
+                        adminGate.request("Turn off Uninstall Protection") {
+                            DeviceAdmin.disable(context)
+                            adminActive = false
+                        }
+                    }
+                },
+            )
+        }
+
+        // Optional Settings & Lock PIN
+        MindCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(MindColors.Accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Pin, contentDescription = null, tint = MindColors.Accent) }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Settings & Lock PIN", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (s.lockPinHash != null) "On · needed to turn off blocks, Strict Lock, the 18+ Shield or Uninstall Protection"
+                        else "Optional 4-digit PIN for turning off blocks, Strict Lock, the 18+ Shield or Uninstall Protection",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MindColors.TextSecondary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (s.lockPinHash == null) {
+                FilledTonalButton(onClick = { settingPin = true }, modifier = Modifier.fillMaxWidth()) { Text("Set a PIN") }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { gate.request("Change your PIN") { settingPin = true } }, modifier = Modifier.weight(1f)) { Text("Change PIN") }
+                    OutlinedButton(onClick = { gate.request("Remove your PIN") { vm.setLockPinHash(null) } }, modifier = Modifier.weight(1f)) { Text("Remove PIN") }
+                }
+            }
         }
 
         // 18+ Shield
