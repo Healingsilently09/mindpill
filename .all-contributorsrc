@@ -1,0 +1,48 @@
+{
+  "projectName": "mindpill",
+  "projectOwner": "Healingsilently09",
+  "repoType": "github",
+  "repoHost": "https://github.com",
+  "files": [
+    "README.md"
+  ],
+  "imageSize": 100,
+  "commit": false,
+  "commitConvention": "none",
+  "contributorsPerLine": 7,
+  "contributors": [
+    {
+      "login": "Healingsilently09",
+      "name": "Healingsilently09",
+      "avatar_url": "https://avatars.githubusercontent.com/u/350434248?v=4",
+      "profile": "https://github.com/Healingsilently09",
+      "contributions": [
+        "ideas",
+        "design",
+        "projectManagement",
+        "maintenance"
+      ]
+    },
+    {
+      "login": "claude",
+      "name": "Claude",
+      "avatar_url": "https://www.google.com/s2/favicons?domain=claude.ai&sz=128",
+      "profile": "https://claude.com/claude-code",
+      "contributions": [
+        "code",
+        "test",
+        "infra",
+        "doc"
+      ]
+    },
+    {
+      "login": "antigravity",
+      "name": "Antigravity",
+      "avatar_url": "https://www.google.com/s2/favicons?domain=antigravity.google&sz=128",
+      "profile": "https://antigravity.google",
+      "contributions": [
+        "code"
+      ]
+    }
+  ]
+}
