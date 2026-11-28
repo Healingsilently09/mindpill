@@ -77,6 +77,7 @@ import com.mindpill.app.ui.components.rememberBlurAvailable
 import dev.chrisbanes.haze.HazeState
 import com.mindpill.app.ui.screens.AlarmSettingsScreen
 import com.mindpill.app.ui.screens.BattleScreen
+import com.mindpill.app.ui.screens.CalmScreen
 import com.mindpill.app.ui.screens.ClockScreen
 import com.mindpill.app.ui.screens.BlocksScreen
 import com.mindpill.app.ui.screens.OnboardingScreen
@@ -98,9 +99,10 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 private const val SETTINGS = "settings"
 private const val ONBOARDING = "onboarding"
 private const val ALARM_SETTINGS = "alarm_settings"
+private const val CALM = "calm"
 
 @Composable
-fun MindPillRoot(openClockRequest: Int = 0) {
+fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
     val context = LocalContext.current
     val settings by remember { context.appContainer.settings.settings }.collectAsStateWithLifecycle(initialValue = null)
     val systemDark = isSystemInDarkTheme()
@@ -116,7 +118,7 @@ fun MindPillRoot(openClockRequest: Int = 0) {
             val loaded = settings ?: return@GlassBackground
             val start = remember { if (loaded.onboardingDone) Tab.TODAY.route else ONBOARDING }
             CompositionLocalProvider(LocalLockPin provides loaded.lockPinHash) {
-                AppNavigation(start, openClockRequest)
+                AppNavigation(start, openClockRequest, openCalmRequest)
             }
         }
       }
@@ -154,7 +156,7 @@ private val pushPopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() ->
 }
 
 @Composable
-private fun AppNavigation(start: String, openClockRequest: Int) {
+private fun AppNavigation(start: String, openClockRequest: Int, openCalmRequest: Int) {
     val nav = rememberNavController()
     // Opened from a clock notification (alarm reminder, timer, missed alarm): jump to the Clock tab.
     LaunchedEffect(openClockRequest) {
@@ -169,6 +171,11 @@ private fun AppNavigation(start: String, openClockRequest: Int) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val openSettings = { nav.navigate(SETTINGS) { launchSingleTop = true } }
+    val openCalm = { nav.navigate(CALM) { launchSingleTop = true } }
+    // Opened from the Focus & Calm notification.
+    LaunchedEffect(openCalmRequest) {
+        if (openCalmRequest > 0 && start != ONBOARDING) openCalm()
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -185,12 +192,15 @@ private fun AppNavigation(start: String, openClockRequest: Int) {
             popEnterTransition = tabEnter,
             popExitTransition = tabExit,
         ) {
-            composable(Tab.TODAY.route) { TodayScreen(onSettings = openSettings, onSetup = { nav.navigate(ONBOARDING) }) }
+            composable(Tab.TODAY.route) { TodayScreen(onSettings = openSettings, onSetup = { nav.navigate(ONBOARDING) }, onOpenCalm = openCalm) }
             composable(Tab.BLOCKS.route) { BlocksScreen(onSettings = openSettings) }
             composable(Tab.BATTLE.route) { BattleScreen(onSettings = openSettings) }
             composable(Tab.PROGRESS.route) { ProgressScreen(onSettings = openSettings) }
             composable(Tab.CLOCK.route) {
                 ClockScreen(onSettings = openSettings, onAlarmSettings = { nav.navigate(ALARM_SETTINGS) { launchSingleTop = true } })
+            }
+            composable(CALM, enterTransition = pushEnter, popExitTransition = pushPopExit) {
+                CalmScreen(onBack = { nav.popBackStack() })
             }
             composable(ALARM_SETTINGS, enterTransition = pushEnter, popExitTransition = pushPopExit) {
                 AlarmSettingsScreen(onBack = { nav.popBackStack() })

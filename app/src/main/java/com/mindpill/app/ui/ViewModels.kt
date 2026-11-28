@@ -86,6 +86,7 @@ data class TodayState(
     val streak: Int = 0,
     val manualLock: Boolean = false,
     val strictLock: Boolean = false,
+    val atLimitEnabled: Boolean = true,
     val decision: BlockDecision = BlockDecision.Open,
 )
 
@@ -108,6 +109,7 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
             streak = StreakCalculator.current(merged, s.dailyLimit, today, s.firstDay(today)),
             manualLock = s.manualLock,
             strictLock = s.strictLock,
+            atLimitEnabled = s.atLimitEnabled,
             decision = BlockEngine.evaluate(s.blockConfig(schedules).copy(cooldownEnabled = false), now.atZone(ZoneId.systemDefault()), count),
         )
     }.stateIn(this, TodayState())
@@ -119,6 +121,13 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
         .stateIn(this, LongVideoToday())
 
     fun setManualLock(on: Boolean) = viewModelScope.launch { c.settings.setManualLock(on) }
+
+    fun setDailyLimit(v: Int, onSaved: () -> Unit = {}) = viewModelScope.launch {
+        c.settings.setDailyLimit(v)
+        onSaved()
+    }
+
+    fun setAtLimit(on: Boolean) = viewModelScope.launch { c.settings.setAtLimit(on) }
 }
 
 // ---- Blocks -------------------------------------------------------------------------------

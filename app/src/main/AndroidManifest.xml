@@ -79,6 +79,12 @@
                 android:value="User-started habit countdown timers (e.g. brushing teeth, cooking, study) shown with a live countdown notification until they finish." />
         </service>
 
+        <!-- Focus & Calm: offline looped sounds; alive only while playing. -->
+        <service
+            android:name=".audio.CalmAudioService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <receiver
             android:name=".clock.AlarmReceiver"
             android:exported="false" />

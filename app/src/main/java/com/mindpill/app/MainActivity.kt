@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import com.mindpill.app.audio.CalmAudioService
 import com.mindpill.app.clock.ClockActions
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,13 +20,14 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     /** Incremented whenever a clock notification asks to open the Clock tab. */
     private var openClockRequest by mutableIntStateOf(0)
+    private var openCalmRequest by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge-to-edge now; MindPillRoot restyles the bar icons whenever Day/Night changes.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         handleIntent(intent)
-        setContent { MindPillRoot(openClockRequest) }
+        setContent { MindPillRoot(openClockRequest, openCalmRequest) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -35,6 +37,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(ClockActions.EXTRA_OPEN_CLOCK, false) == true) openClockRequest++
+        if (intent?.getBooleanExtra(CalmAudioService.EXTRA_OPEN_CALM, false) == true) openCalmRequest++
     }
 
     override fun onStart() {
