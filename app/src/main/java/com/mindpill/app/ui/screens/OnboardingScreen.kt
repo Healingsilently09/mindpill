@@ -22,7 +22,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.mindpill.app.domain.BrainMood
 import com.mindpill.app.service.FloatingOverlayService
 import com.mindpill.app.ui.SettingsViewModel
@@ -32,6 +31,8 @@ import com.mindpill.app.ui.containerViewModel
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.ui.theme.MindMotion
 import com.mindpill.app.util.Permissions
+import com.mindpill.app.util.SystemChecks
+import com.mindpill.app.util.rememberSystemCheck
 
 private enum class Step { WELCOME, OVERLAY, NOTIFICATIONS, ACCESSIBILITY, USAGE, DONE }
 
@@ -43,22 +44,21 @@ fun OnboardingScreen(onDone: () -> Unit) {
     val vm = containerViewModel { SettingsViewModel(it) }
     val context = LocalContext.current
     var step by rememberSaveable { mutableStateOf(Step.WELCOME) }
-    var overlayOk by remember { mutableStateOf(false) }
-    var accessibilityOk by remember { mutableStateOf(false) }
-    var usageOk by remember { mutableStateOf(false) }
-    var notificationsOk by remember { mutableStateOf(false) }
+    // Binder checks, read off the main thread every time the wizard resumes.
+    val overlayOk by rememberSystemCheck(SystemChecks.OVERLAY, default = false)
+    val accessibilityOk by rememberSystemCheck(SystemChecks.ACCESSIBILITY, default = false)
+    val usageOk by rememberSystemCheck(SystemChecks.USAGE, default = false)
+    var notificationsOk by rememberSystemCheck(SystemChecks.NOTIFICATIONS, default = false)
     val requestNotifications = rememberNotificationPermissionRequest { granted -> notificationsOk = granted }
-    LifecycleResumeEffect(Unit) {
-        overlayOk = Permissions.canDrawOverlays(context)
-        notificationsOk = Permissions.hasNotificationPermission(context)
-        accessibilityOk = Permissions.isAccessibilityEnabled(context)
-        usageOk = Permissions.hasUsageAccess(context)
-        onPauseOrDispose { }
-    }
     val next = { step = steps[(steps.indexOf(step) + 1).coerceAtMost(steps.lastIndex)] }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            // Clear of the status bar, notch and gesture bar on every device.
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.padding(top = 8.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

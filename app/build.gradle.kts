@@ -5,6 +5,20 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+/**
+ * Version from git: versionCode = number of commits on HEAD, versionName = "1.0.<count>", so every
+ * new commit installs as an update over the last build. Falls back to 2 (above the old fixed
+ * versionCode 1) when git or the history is unavailable, e.g. a source zip. CI must check out the
+ * full history (fetch-depth: 0) or a shallow clone would always count 1.
+ */
+val gitCommitCount: Int = runCatching {
+    providers.exec {
+        commandLine("git", "rev-list", "--count", "HEAD")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim().toInt()
+}.getOrDefault(0)
+val autoVersionCode: Int = maxOf(gitCommitCount, 2)
+
 android {
     namespace = "com.mindpill.app"
     compileSdk = 35
@@ -13,8 +27,8 @@ android {
         applicationId = "com.mindpill.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = autoVersionCode
+        versionName = "1.0.$autoVersionCode"
     }
 
     buildTypes {

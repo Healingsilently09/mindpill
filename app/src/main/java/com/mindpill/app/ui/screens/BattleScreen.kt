@@ -2,10 +2,9 @@ package com.mindpill.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,40 +32,37 @@ fun BattleScreen(onSettings: () -> Unit) {
     val vm = containerViewModel { BattleViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        ScreenHeader("Battle", "Solo discipline challenges, fully offline", onSettings)
-
-        MindCard {
-            SectionLabel("Daily goal streak")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("${s.streak}", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = MindColors.Gold)
-                    Text("day streak", style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
+    MindScreen("Battle", "Solo discipline challenges, fully offline", onSettings = onSettings) {
+        item("streak") {
+            MindCard {
+                SectionLabel("Daily goal streak")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${s.streak}", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = MindColors.Gold)
+                        Text("day streak", style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
+                    }
+                    StatPill("Best", "${s.bestStreak}")
+                    Spacer(Modifier.width(8.dp))
+                    StatPill("Goal days", "${s.goalDays}")
                 }
-                StatPill("Best", "${s.bestStreak}")
-                Spacer(Modifier.width(8.dp))
-                StatPill("Goal days", "${s.goalDays}")
-            }
-            Spacer(Modifier.height(16.dp))
-            Text("Last 14 days", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                s.lastDays.forEach { (_, r) ->
-                    Box(Modifier.size(16.dp).clip(CircleShape).background(resultColor(r)))
+                Spacer(Modifier.height(16.dp))
+                Text("Last 14 days", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    s.lastDays.forEach { (_, r) ->
+                        Box(Modifier.size(16.dp).clip(CircleShape).background(resultColor(r)))
+                    }
                 }
             }
         }
 
         if (s.active.isNotEmpty()) {
-            SectionLabel("Active challenges", Modifier.padding(top = 4.dp))
-            s.active.forEach { ActiveChallengeCard(it, onGiveUp = { vm.giveUp(it) }) }
+            item("active-label") { SectionLabel("Active challenges", Modifier.padding(top = 4.dp, start = 4.dp)) }
+            items(s.active, key = { "active-${it.run.id}" }) { ActiveChallengeCard(it, onGiveUp = { vm.giveUp(it) }) }
         }
 
-        SectionLabel("Start a challenge", Modifier.padding(top = 4.dp))
-        s.available.forEach { ch ->
+        item("start-label") { SectionLabel("Start a challenge", Modifier.padding(top = 4.dp, start = 4.dp)) }
+        items(s.available, key = { "challenge-${it.id}" }) { ch ->
             MindCard(contentPadding = 16.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(ch.emoji, style = MaterialTheme.typography.headlineMedium)
@@ -82,7 +78,8 @@ fun BattleScreen(onSettings: () -> Unit) {
         }
 
         if (s.finished.isNotEmpty()) {
-            SectionLabel("Recent results", Modifier.padding(top = 4.dp))
+            item("results-label") { SectionLabel("Recent results", Modifier.padding(top = 4.dp, start = 4.dp)) }
+            item("results") {
             MindCard(contentPadding = 16.dp) {
                 s.finished.forEach { a ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -95,18 +92,20 @@ fun BattleScreen(onSettings: () -> Unit) {
                     }
                 }
             }
+            }
         }
 
-        SectionLabel("Milestone badges", Modifier.padding(top = 4.dp))
-        MindCard(contentPadding = 16.dp) {
-            s.badges.chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    row.forEach { BadgeTile(it, Modifier.weight(1f)) }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+        item("badges-label") { SectionLabel("Milestone badges", Modifier.padding(top = 4.dp, start = 4.dp)) }
+        item("badges") {
+            MindCard(contentPadding = 16.dp) {
+                s.badges.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        row.forEach { BadgeTile(it, Modifier.weight(1f)) }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
     }
 }
 

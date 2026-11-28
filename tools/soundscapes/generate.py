@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-Pre-bakes MindPill's five nature loops (Rain, Waterfall, Wind, Birds, Brown Noise) into the
-OGG Vorbis files bundled in app/src/main/res/raw. The app never synthesises nature sound at run
-time: it streams these files through the platform decoder, so playback costs ~1% CPU.
+Synthesises nature loops for app/src/main/res/raw. Brown Noise is always built here (it is noise
+by definition). The other loops ship as real CC0 field recordings (see field_recordings.py and
+SOURCES.md); the synthetic versions below are a fallback that can be written into the same slots
+when the recordings can't be fetched.
 
 Each loop is 90 s of 44.1 kHz stereo built from several independent layers (beds, droplets,
 turbulence, gusts, individual birds at different distances), placed in a shared outdoor reverb.
@@ -11,10 +12,9 @@ convolution), so the last sample flows straight into the first: the loop has no 
 
 Deterministic (fixed seeds). Needs numpy and ffmpeg with libvorbis:
 
-    python3 tools/soundscapes/generate.py            # writes app/src/main/res/raw/nature_*.ogg
-
-To use field recordings instead, replace the .ogg files with your own seamless loops under the
-same names; the app code does not change.
+    python3 tools/soundscapes/generate.py              # brown_noise only
+    python3 tools/soundscapes/generate.py --synth-all  # also overwrite the recorded slots
+    python3 tools/soundscapes/generate.py heavy_rain   # one slot
 """
 
 import os
@@ -447,10 +447,11 @@ def birds(rng):
 
 SOUNDS = {
     # name: (builder, target RMS dBFS)
-    "rain": (rain, -22.0),
+    # Order fixes each sound's random seed; keep it stable so rebuilds are byte-identical.
+    "heavy_rain": (rain, -22.0),
     "waterfall": (waterfall, -21.0),
-    "wind": (wind, -23.0),
-    "birds": (birds, -27.0),
+    "mountain_wind": (wind, -23.0),
+    "morning_birds": (birds, -27.0),
     "brown_noise": (brown_noise, -21.0),
 }
 PEAK_DBFS = -1.5
@@ -488,9 +489,10 @@ def write_ogg(name, stereo):
     return out
 
 
-def main(names):
+def main(args):
+    names = set(SOUNDS) if "--synth-all" in args else (set(args) or {"brown_noise"})
     for i, (name, (build, rms_db)) in enumerate(SOUNDS.items()):
-        if names and name not in names:
+        if name not in names:
             continue
         rng = np.random.default_rng(20_261_128 + 97 * i)
         dry, wet_gain, wet = build(rng)
@@ -501,4 +503,4 @@ def main(names):
 
 
 if __name__ == "__main__":
-    main(set(sys.argv[1:]))
+    main(sys.argv[1:])

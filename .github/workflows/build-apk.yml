@@ -22,6 +22,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Full history: the app's versionCode is the commit count (see app/build.gradle.kts).
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5

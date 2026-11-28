@@ -2,7 +2,6 @@ package com.mindpill.app.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -79,48 +78,25 @@ val BrainMood.drawable: Int
         BrainMood.DIZZY -> R.drawable.brain_dizzy
     }
 
-val CardShape = RoundedCornerShape(24.dp)
+val CardShape = RoundedCornerShape(22.dp)
 
-/** Frosted glass card. Content size changes (errors, expanding rows) settle with a spring. */
+/**
+ * Frosted glass card. Deliberately static: no size animation, so cards in a scrolling list never
+ * re-measure or flicker as they move.
+ */
 @Composable
 fun MindCard(
     modifier: Modifier = Modifier,
-    contentPadding: Dp = 20.dp,
+    contentPadding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier
             .fillMaxWidth()
             .glass(CardShape)
-            .animateContentSize(MindMotion.size)
             .padding(contentPadding),
         content = content,
     )
-}
-
-@Composable
-fun ScreenHeader(title: String, subtitle: String? = null, onSettings: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineMedium, color = MindColors.TextPrimary)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
-            }
-        }
-        if (onSettings != null) {
-            val interaction = remember { MutableInteractionSource() }
-            IconButton(
-                onClick = onSettings,
-                interactionSource = interaction,
-                modifier = Modifier.fluidPress(interaction).glass(CircleShape, elevation = 4.dp),
-            ) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = MindColors.Accent)
-            }
-        }
-    }
 }
 
 @Composable

@@ -125,14 +125,16 @@ class ToneBank {
     fun clear() = memory.clear()
 }
 
-/** The bundled, pre-baked nature loop for a sound (see tools/soundscapes/generate.py). */
+/** The bundled nature loop for a sound (CC0 field recordings; see tools/soundscapes/SOURCES.md). */
 @get:RawRes
 val Soundscape.loopRes: Int
     get() = when (this) {
-        Soundscape.RAIN -> R.raw.nature_rain
+        Soundscape.HEAVY_RAIN -> R.raw.nature_heavy_rain
         Soundscape.WATERFALL -> R.raw.nature_waterfall
-        Soundscape.WIND -> R.raw.nature_wind
-        Soundscape.BIRDS -> R.raw.nature_birds
+        Soundscape.MOUNTAIN_WIND -> R.raw.nature_mountain_wind
+        Soundscape.MORNING_BIRDS -> R.raw.nature_morning_birds
+        Soundscape.OCEAN_WAVES -> R.raw.nature_ocean_waves
+        Soundscape.NIGHT_CRICKETS -> R.raw.nature_night_crickets
         Soundscape.BROWN_NOISE -> R.raw.nature_brown_noise
         else -> error("$this is a tone, not a nature loop")
     }
@@ -201,7 +203,7 @@ class LoopPlayer(pcm: Pcm) : LayerPlayer {
 }
 
 /**
- * A bundled 90 s stereo OGG loop, decoded by the platform media framework (no app-side DSP, ~1%
+ * A bundled 2-minute stereo OGG loop, decoded by the platform media framework (no app-side DSP, ~1%
  * CPU). Two players are chained with [MediaPlayer.setNextMediaPlayer], the platform's gapless
  * hand-over, so the end of one pass flows into the next with no gap or click; the loop itself is
  * built to be seamless.

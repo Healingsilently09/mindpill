@@ -10,10 +10,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import android.content.Context
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -94,39 +95,74 @@ private val AMPM = DateTimeFormatter.ofPattern("a")
 @Composable
 fun ClockScreen(onSettings: () -> Unit, onAlarmSettings: () -> Unit) {
     val vm = containerViewModel { ClockViewModel(it) }
+    val context = LocalContext.current
     var section by rememberSaveable { mutableStateOf(ClockSection.ALARMS) }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        ScreenHeader("Clock", "Alarms, habit timers and world time, offline", onSettings)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            ClockSection.entries.forEachIndexed { i, s ->
-                SegmentedButton(
-                    selected = section == s,
-                    onClick = { section = s },
-                    shape = SegmentedButtonDefaults.itemShape(i, ClockSection.entries.size),
-                    colors = SegmentedButtonDefaults.colors(
-                        activeContainerColor = MindColors.Amber, activeContentColor = MindColors.OnAmber,
-                        inactiveContainerColor = Color.Transparent, inactiveContentColor = MindColors.TextPrimary,
-                    ),
-                ) { Text(s.label) }
-            }
+    val alarms by vm.alarms.collectAsStateWithLifecycle()
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val timers by TimerEngine.timers.collectAsStateWithLifecycle()
+    val now by rememberMinuteClock()
+    var editing by remember { mutableStateOf<Alarm?>(null) }
+    var creatingTimer by remember { mutableStateOf(false) }
+    var addingCity by remember { mutableStateOf(false) }
+    // Ticks once a second only while the Timers list is showing and a timer runs.
+    val ticking = section == ClockSection.TIMERS && TimerBoard.anyRunning(timers) && LocalPageVisible.current
+    val timerNow by produceState(System.currentTimeMillis(), ticking) {
+        value = System.currentTimeMillis()
+        while (ticking) {
+            delay(1_000L - System.currentTimeMillis() % 1_000L)
+            value = System.currentTimeMillis()
         }
-        AnimatedContent(
-            targetState = section,
-            transitionSpec = { fadeIn(MindMotion.screen()) togetherWith fadeOut(MindMotion.screen()) },
-            label = "clockSection",
-        ) { s ->
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                when (s) {
-                    ClockSection.ALARMS -> AlarmsSection(vm, onAlarmSettings)
-                    ClockSection.TIMERS -> TimersSection(vm)
-                    ClockSection.WORLD -> WorldSection(vm)
+    }
+
+    MindScreen("Clock", "Alarms, habit timers and world time, offline", onSettings = onSettings) {
+        item("sections") {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                ClockSection.entries.forEachIndexed { i, s ->
+                    SegmentedButton(
+                        selected = section == s,
+                        onClick = { section = s },
+                        shape = SegmentedButtonDefaults.itemShape(i, ClockSection.entries.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MindColors.Amber, activeContentColor = MindColors.OnAmber,
+                            inactiveContainerColor = Color.Transparent, inactiveContentColor = MindColors.TextPrimary,
+                        ),
+                    ) { Text(s.label) }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        when (section) {
+            ClockSection.ALARMS -> alarmItems(alarms, now, vm, onAlarmSettings, onNew = {
+                editing = Alarm.fromDefaults(prefs.defaults, now.plusHours(1).hour, 0)
+            }, onEdit = { editing = it })
+            ClockSection.TIMERS -> timerItems(context, timers, timerNow, prefs, vm, onCustom = { creatingTimer = true })
+            ClockSection.WORLD -> worldItems(prefs, now, vm, onAdd = { addingCity = true })
+        }
+    }
+
+    editing?.let { a ->
+        AlarmEditorDialog(
+            initial = a,
+            onSave = { vm.saveAlarm(it); editing = null },
+            onDelete = if (a.id != 0L) ({ vm.deleteAlarm(a); editing = null }) else null,
+            onDismiss = { editing = null },
+        )
+    }
+    if (creatingTimer) {
+        CustomTimerDialog(
+            onStart = { label, minutes, save ->
+                creatingTimer = false
+                TimerEngine.start(context, label, "⏱️", minutes * 60_000L)
+                if (save) vm.addCustomTimer(CustomTimer(label, minutes))
+            },
+            onDismiss = { creatingTimer = false },
+        )
+    }
+    if (addingCity) {
+        CitySearchDialog(
+            pinned = prefs.worldZones.toSet(),
+            onPick = { vm.addZone(it); addingCity = false },
+            onDismiss = { addingCity = false },
+        )
     }
 }
 
@@ -141,131 +177,108 @@ private fun rememberMinuteClock(): State<ZonedDateTime> = produceState(ZonedDate
 
 // ---- Alarms ------------------------------------------------------------------------------
 
-@Composable
-private fun AlarmsSection(vm: ClockViewModel, onAlarmSettings: () -> Unit) {
-    val alarms by vm.alarms.collectAsStateWithLifecycle()
-    val prefs by vm.prefs.collectAsStateWithLifecycle()
-    val now by rememberMinuteClock()
-    var editing by remember { mutableStateOf<Alarm?>(null) }
-
-    ClockPermissionCard()
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        FilledTonalButton(
-            onClick = { editing = Alarm.fromDefaults(prefs.defaults, now.plusHours(1).hour, 0) },
-            modifier = Modifier.weight(1f),
-        ) {
-            Icon(Icons.Rounded.Add, null)
-            Spacer(Modifier.width(6.dp))
-            Text("New alarm")
-        }
-        OutlinedButton(onClick = onAlarmSettings, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Alarm settings")
-        }
-    }
-    if (alarms.isEmpty()) {
-        MindCard {
-            Text("No alarms yet", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Add a Smart Alarm with gentle volume, a dismiss challenge and optional flip or shake gestures.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MindColors.TextSecondary,
-            )
-        }
-    }
-    alarms.forEach { alarm ->
-        val next = AlarmMath.nextRing(alarm.rule, now)
-        MindCard(Modifier.clickable { editing = alarm }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        val t = LocalTime.of(alarm.hour, alarm.minute)
-                        Text(
-                            t.format(TIME),
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (alarm.enabled) MindColors.TextPrimary else MindColors.TextMuted,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(t.format(AMPM), style = MaterialTheme.typography.titleMedium, color = MindColors.TextSecondary, modifier = Modifier.padding(bottom = 6.dp))
-                    }
-                    Text("${alarm.displayLabel} · ${AlarmMath.describeRepeat(alarm.days)}", style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
-                    Text(
-                        when {
-                            next == null -> "Off"
-                            alarm.snoozedUntil != null && alarm.snoozedUntil > System.currentTimeMillis() -> "Snoozed · ${AlarmMath.untilLabel(now, next)}"
-                            else -> AlarmMath.untilLabel(now, next)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (next != null) MindColors.Accent else MindColors.TextMuted,
-                    )
-                }
-                Switch(checked = alarm.enabled, onCheckedChange = { vm.setEnabled(alarm, it) }, colors = mindSwitchColors())
+private fun LazyListScope.alarmItems(
+    alarms: List<Alarm>,
+    now: ZonedDateTime,
+    vm: ClockViewModel,
+    onAlarmSettings: () -> Unit,
+    onNew: () -> Unit,
+    onEdit: (Alarm) -> Unit,
+) {
+    item("alarm-permissions") { ClockPermissionCard() }
+    item("alarm-actions") {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(onClick = onNew, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.Add, null)
+                Spacer(Modifier.width(6.dp))
+                Text("New alarm")
+            }
+            OutlinedButton(onClick = onAlarmSettings, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Alarm settings")
             }
         }
     }
-    editing?.let { a ->
-        AlarmEditorDialog(
-            initial = a,
-            onSave = { vm.saveAlarm(it); editing = null },
-            onDelete = if (a.id != 0L) ({ vm.deleteAlarm(a); editing = null }) else null,
-            onDismiss = { editing = null },
-        )
+    if (alarms.isEmpty()) {
+        item("alarm-empty") {
+            MindCard {
+                Text("No alarms yet", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Add a Smart Alarm with gentle volume, a dismiss challenge and optional flip or shake gestures.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MindColors.TextSecondary,
+                )
+            }
+        }
+    }
+    items(alarms, key = { "alarm-${it.id}" }) { alarm -> AlarmCard(alarm, now, onClick = { onEdit(alarm) }, onToggle = { vm.setEnabled(alarm, it) }) }
+}
+
+@Composable
+private fun AlarmCard(alarm: Alarm, now: ZonedDateTime, onClick: () -> Unit, onToggle: (Boolean) -> Unit) {
+    val next = AlarmMath.nextRing(alarm.rule, now)
+    MindCard(Modifier.clip(CardShape).clickable(onClick = onClick)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    val t = LocalTime.of(alarm.hour, alarm.minute)
+                    Text(
+                        t.format(TIME),
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (alarm.enabled) MindColors.TextPrimary else MindColors.TextMuted,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(t.format(AMPM), style = MaterialTheme.typography.titleMedium, color = MindColors.TextSecondary, modifier = Modifier.padding(bottom = 6.dp))
+                }
+                Text("${alarm.displayLabel} · ${AlarmMath.describeRepeat(alarm.days)}", style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
+                Text(
+                    when {
+                        next == null -> "Off"
+                        alarm.snoozedUntil != null && alarm.snoozedUntil > System.currentTimeMillis() -> "Snoozed · ${AlarmMath.untilLabel(now, next)}"
+                        else -> AlarmMath.untilLabel(now, next)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (next != null) MindColors.Accent else MindColors.TextMuted,
+                )
+            }
+            Switch(checked = alarm.enabled, onCheckedChange = onToggle, colors = mindSwitchColors())
+        }
     }
 }
 
 // ---- Timers ------------------------------------------------------------------------------
 
-@Composable
-private fun TimersSection(vm: ClockViewModel) {
-    val context = LocalContext.current
-    val timers by TimerEngine.timers.collectAsStateWithLifecycle()
-    val prefs by vm.prefs.collectAsStateWithLifecycle()
-    var creating by remember { mutableStateOf(false) }
-    val anyRunning = TimerBoard.anyRunning(timers)
-    // Ticks once a second only while this screen is visible and a timer runs.
-    val now by produceState(System.currentTimeMillis(), anyRunning) {
-        value = System.currentTimeMillis()
-        while (anyRunning) {
-            delay(1_000L - System.currentTimeMillis() % 1_000L)
-            value = System.currentTimeMillis()
-        }
-    }
-
-    if (timers.isNotEmpty()) {
-        timers.forEach { t -> TimerCard(t, now) }
-    }
-
-    MindCard {
-        SectionLabel("One-tap habits")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TimerPresets.all.forEach { p ->
-                PresetChip(p.emoji, p.label, "${p.minutes}m") { TimerEngine.start(context, p.label, p.emoji, p.durationMs) }
-            }
-            prefs.customTimers.forEach { ct ->
-                PresetChip("⏱️", ct.label, "${ct.minutes}m", onRemove = { vm.removeCustomTimer(ct) }) {
-                    TimerEngine.start(context, ct.label, "⏱️", ct.minutes * 60_000L)
+private fun LazyListScope.timerItems(
+    context: Context,
+    timers: List<HabitTimer>,
+    now: Long,
+    prefs: ClockPrefs,
+    vm: ClockViewModel,
+    onCustom: () -> Unit,
+) {
+    items(timers, key = { "timer-${it.id}" }) { t -> TimerCard(t, now) }
+    item("timer-presets") {
+        MindCard {
+            SectionLabel("One-tap habits")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TimerPresets.all.forEach { p ->
+                    PresetChip(p.emoji, p.label, "${p.minutes}m") { TimerEngine.start(context, p.label, p.emoji, p.durationMs) }
+                }
+                prefs.customTimers.forEach { ct ->
+                    PresetChip("⏱️", ct.label, "${ct.minutes}m", onRemove = { vm.removeCustomTimer(ct) }) {
+                        TimerEngine.start(context, ct.label, "⏱️", ct.minutes * 60_000L)
+                    }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onCustom, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Add, null)
+                Spacer(Modifier.width(6.dp))
+                Text("Custom timer")
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = { creating = true }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Rounded.Add, null)
-            Spacer(Modifier.width(6.dp))
-            Text("Custom timer")
-        }
-    }
-
-    if (creating) {
-        CustomTimerDialog(
-            onStart = { label, minutes, save ->
-                creating = false
-                TimerEngine.start(context, label, "⏱️", minutes * 60_000L)
-                if (save) vm.addCustomTimer(CustomTimer(label, minutes))
-            },
-            onDismiss = { creating = false },
-        )
     }
 }
 
@@ -363,22 +376,20 @@ private fun CustomTimerDialog(onStart: (String, Int, Boolean) -> Unit, onDismiss
 
 // ---- World clock -------------------------------------------------------------------------
 
-@Composable
-private fun WorldSection(vm: ClockViewModel) {
-    val prefs by vm.prefs.collectAsStateWithLifecycle()
-    val now by rememberMinuteClock()
-    var adding by remember { mutableStateOf(false) }
+private fun LazyListScope.worldItems(prefs: ClockPrefs, now: ZonedDateTime, vm: ClockViewModel, onAdd: () -> Unit) {
     val home = now.zone
-    MindCard {
-        SectionLabel("Local time")
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(now.format(TIME), style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(8.dp))
-            Text(now.format(AMPM), style = MaterialTheme.typography.titleLarge, color = MindColors.TextSecondary, modifier = Modifier.padding(bottom = 8.dp))
+    item("world-local") {
+        MindCard {
+            SectionLabel("Local time")
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(now.format(TIME), style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                Text(now.format(AMPM), style = MaterialTheme.typography.titleLarge, color = MindColors.TextSecondary, modifier = Modifier.padding(bottom = 8.dp))
+            }
+            Text(WorldClock.cityForZone(home.id).name, style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
         }
-        Text(WorldClock.cityForZone(home.id).name, style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
     }
-    prefs.worldZones.filter(WorldClock::isValidZone).forEach { id ->
+    items(prefs.worldZones.filter(WorldClock::isValidZone), key = { "zone-$it" }) { id ->
         val zone = ZoneId.of(id)
         val city = WorldClock.cityForZone(id)
         val instant: Instant = now.toInstant()
@@ -400,17 +411,12 @@ private fun WorldSection(vm: ClockViewModel) {
             }
         }
     }
-    FilledTonalButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
-        Icon(Icons.Rounded.Public, null)
-        Spacer(Modifier.width(6.dp))
-        Text("Add city")
-    }
-    if (adding) {
-        CitySearchDialog(
-            pinned = prefs.worldZones.toSet(),
-            onPick = { vm.addZone(it); adding = false },
-            onDismiss = { adding = false },
-        )
+    item("world-add") {
+        FilledTonalButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.Public, null)
+            Spacer(Modifier.width(6.dp))
+            Text("Add city")
+        }
     }
 }
 

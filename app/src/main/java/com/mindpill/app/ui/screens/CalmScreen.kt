@@ -6,11 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,59 +36,55 @@ import java.time.format.DateTimeFormatter
 
 private val STOP_TIME = DateTimeFormatter.ofPattern("h:mm a")
 
-/** Focus & Calm: offline tones and nature sounds, mixed in two layers, with a sleep timer. */
+/** Focus & Calm: offline tones and real nature recordings, mixed in two layers, with a sleep timer. */
 @Composable
-fun CalmScreen(onBack: () -> Unit) {
+fun CalmScreen(onSettings: () -> Unit) {
     val context = LocalContext.current
     val s by CalmAudio.state.collectAsStateWithLifecycle()
     val loading by CalmAudio.loading.collectAsStateWithLifecycle()
+    val pick: (Soundscape) -> Unit = { CalmAudio.toggle(context, it) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-            Column {
-                Text("Focus & Calm", style = MaterialTheme.typography.headlineMedium)
-                Text("Offline sounds · no streaming, almost no battery", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
-            }
+    MindScreen("Focus & Calm", "Offline sounds · no streaming, almost no battery", onSettings = onSettings) {
+        item("now") {
+            NowPlayingCard(s, loading, onPlayPause = { if (s.playing) CalmAudio.pause() else CalmAudio.play(context) })
         }
-
-        NowPlayingCard(s, loading, onPlayPause = { if (s.playing) CalmAudio.pause() else CalmAudio.play(context) })
-
-        MindCard {
-            SectionLabel("Sleep timer")
-            val options = listOf<Int?>(null) + SleepTimer.OPTIONS_MINUTES
-            val selectedMinutes = remember(s.sleepEndsAt) {
-                s.sleepEndsAt?.let { ends -> SleepTimer.OPTIONS_MINUTES.minByOrNull { kotlin.math.abs(it * 60_000L - (ends - System.currentTimeMillis())) } }
-            }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                options.forEach { m ->
-                    FilterChip(
-                        selected = if (m == null) s.sleepEndsAt == null else selectedMinutes == m,
-                        onClick = { CalmAudio.setSleepTimer(m) },
-                        label = { Text(m?.let { "${it}m" } ?: "Off") },
-                    )
-                }
-            }
+        item("sleep") { SleepTimerCard(s) }
+        soundGrid("tones", "Tones & brainwaves", Soundscape.tones, s.tone, pick)
+        soundGrid("nature", "Nature · real field recordings", Soundscape.nature, s.nature, pick)
+        item("disclaimer") {
             Text(
-                s.sleepEndsAt?.let { "Fades out and stops at ${Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(STOP_TIME)}" }
-                    ?: "Plays until you stop it",
+                "${Soundscape.DISCLAIMER} Beat sounds (headphones icon) work best with headphones. Keep the volume comfortable.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MindColors.TextSecondary,
+                color = MindColors.TextMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             )
         }
+    }
+}
 
-        SoundGrid("Tones & brainwaves", Soundscape.tones, s.tone) { CalmAudio.toggle(context, it) }
-        SoundGrid("Nature", Soundscape.nature, s.nature) { CalmAudio.toggle(context, it) }
-
+@Composable
+private fun SleepTimerCard(s: CalmState) {
+    MindCard {
+        SectionLabel("Sleep timer")
+        val options = listOf<Int?>(null) + SleepTimer.OPTIONS_MINUTES
+        val selectedMinutes = remember(s.sleepEndsAt) {
+            s.sleepEndsAt?.let { ends -> SleepTimer.OPTIONS_MINUTES.minByOrNull { kotlin.math.abs(it * 60_000L - (ends - System.currentTimeMillis())) } }
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { m ->
+                FilterChip(
+                    selected = if (m == null) s.sleepEndsAt == null else selectedMinutes == m,
+                    onClick = { CalmAudio.setSleepTimer(m) },
+                    label = { Text(m?.let { "${it}m" } ?: "Off") },
+                )
+            }
+        }
         Text(
-            "${Soundscape.DISCLAIMER} Beat sounds (🎧) work best with headphones. Keep the volume comfortable.",
+            s.sleepEndsAt?.let { "Fades out and stops at ${Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(STOP_TIME)}" }
+                ?: "Plays until you stop it",
             style = MaterialTheme.typography.bodySmall,
-            color = MindColors.TextMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+            color = MindColors.TextSecondary,
         )
     }
 }
@@ -151,43 +146,75 @@ private fun LayerRow(layer: SoundLayer, sound: Soundscape?, volume: Float) {
     }
 }
 
-@Composable
-private fun SoundGrid(title: String, sounds: List<Soundscape>, selected: Soundscape?, onPick: (Soundscape) -> Unit) {
-    MindCard {
-        SectionLabel(title)
-        sounds.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { sound -> SoundTile(sound, sound == selected, Modifier.weight(1f)) { onPick(sound) } }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
+/** A section label and two-column rows of equal-height tiles; each row is its own lazy item. */
+private fun LazyListScope.soundGrid(
+    key: String,
+    title: String,
+    sounds: List<Soundscape>,
+    selected: Soundscape?,
+    onPick: (Soundscape) -> Unit,
+) {
+    item("$key-label") { SectionLabel(title, Modifier.padding(top = 6.dp, start = 4.dp)) }
+    val rows = sounds.chunked(2)
+    items(rows.size, key = { "$key-row-$it" }) { i ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            rows[i].forEach { sound -> SoundTile(sound, sound == selected, Modifier.weight(1f)) { onPick(sound) } }
+            if (rows[i].size == 1) Spacer(Modifier.weight(1f))
         }
     }
 }
 
+private val TileShape = RoundedCornerShape(18.dp)
+
+/** Fixed-height tile: emoji, one-line name (headphones badge inline) and one-line detail. */
 @Composable
 private fun SoundTile(sound: Soundscape, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val p = MindColors
+    val surface = if (active) {
+        Modifier.background(p.AccentContainer, TileShape).border(1.dp, p.Amber, TileShape)
+    } else {
+        Modifier.glass(TileShape)
+    }
     Row(
         modifier
-            .clip(shape)
-            .background(if (active) MindColors.AccentContainer else MindColors.CardHigh, shape)
-            .border(1.dp, if (active) MindColors.Amber else MindColors.Outline, shape)
+            .height(TileHeight)
+            .then(surface)
+            .clip(TileShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { selected = active }
-            .padding(12.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(sound.emoji, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    sound.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (active) p.OnAccentContainer else p.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (sound.headphones) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.Headphones, "Best with headphones", Modifier.size(14.dp), tint = p.Accent)
+                }
+            }
             Text(
-                sound.label + if (sound.headphones) " 🎧" else "",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (active) MindColors.OnAccentContainer else MindColors.TextPrimary,
-                maxLines = 2,
+                sound.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = p.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(sound.detail, style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary, maxLines = 2)
         }
-        if (active) Icon(Icons.Rounded.GraphicEq, "Playing", Modifier.size(18.dp), tint = MindColors.Accent)
+        if (active) {
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Rounded.GraphicEq, "Playing", Modifier.size(18.dp), tint = p.Accent)
+        }
     }
 }
+
+private val TileHeight = 64.dp

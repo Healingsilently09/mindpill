@@ -14,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import com.mindpill.app.service.FloatingOverlayService
 import com.mindpill.app.ui.MindPillRoot
 import com.mindpill.app.util.RefreshRate
+import com.mindpill.app.util.SystemChecks
 import com.mindpill.app.widget.MindPillWidgetProvider
 import kotlinx.coroutines.launch
 
@@ -26,6 +27,11 @@ class MainActivity : ComponentActivity() {
         // Edge-to-edge now; MindPillRoot restyles the bar icons whenever Day/Night changes.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Highest refresh rate from the very first frame (90/120/144/165/185 Hz panels).
+        RefreshRate.apply(this)
+        // Permission / admin / usage checks are binder calls: warm them on a background thread so
+        // no screen ever makes one during a frame.
+        lifecycleScope.launch { SystemChecks.prefetch(applicationContext) }
         handleIntent(intent)
         setContent { MindPillRoot(openClockRequest, openCalmRequest) }
     }

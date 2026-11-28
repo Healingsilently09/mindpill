@@ -16,17 +16,29 @@ enum class Soundscape(
     val layer: SoundLayer,
     val headphones: Boolean = false,
 ) {
+    // Solfeggio-style pure tones, each a mood label for relaxation only.
     COMFORT("Comfort", "174 Hz tone", "🌙", SoundLayer.TONE),
     RESTORE("Restore", "285 Hz tone", "🌿", SoundLayer.TONE),
+    RELEASE("Release", "396 Hz tone", "🍂", SoundLayer.TONE),
+    RENEW("Renew", "417 Hz tone", "🌱", SoundLayer.TONE),
     HEADACHE_CALM("Headache Calm", "432 Hz soothing tone", "💆", SoundLayer.TONE),
     WARM_GLOW("Warm Glow", "528 Hz tone", "☀️", SoundLayer.TONE),
+    HARMONY("Harmony", "639 Hz tone", "🤝", SoundLayer.TONE),
+    CLARITY("Clarity", "741 Hz tone", "💎", SoundLayer.TONE),
+    INTUITION("Intuition", "852 Hz tone", "🔮", SoundLayer.TONE),
+    STILLNESS("Stillness", "963 Hz tone", "✨", SoundLayer.TONE),
+    // Binaural beats (one frequency per ear): headphones needed.
     DEEP_FOCUS("Deep Focus", "40 Hz gamma beat", "🎯", SoundLayer.TONE, headphones = true),
     REST("Rest", "10 Hz alpha beat", "🍃", SoundLayer.TONE, headphones = true),
+    DREAM("Dream", "6 Hz theta beat", "🌌", SoundLayer.TONE, headphones = true),
     DEEP_SLEEP("Deep Sleep", "2 Hz delta beat", "💤", SoundLayer.TONE, headphones = true),
-    RAIN("Rain", "Steady rainfall", "🌧️", SoundLayer.NATURE),
+    // Real field recordings (CC0), bundled as seamless loops.
+    HEAVY_RAIN("Heavy Rain", "Downpour on leaves", "🌧️", SoundLayer.NATURE),
     WATERFALL("Waterfall", "Rushing water", "💧", SoundLayer.NATURE),
-    WIND("Wind", "Soft gusts", "🌬️", SoundLayer.NATURE),
-    BIRDS("Birds", "Morning birdsong", "🐦", SoundLayer.NATURE),
+    MOUNTAIN_WIND("Mountain Wind", "Gusts on a summit", "🌬️", SoundLayer.NATURE),
+    MORNING_BIRDS("Morning Birds", "Dawn chorus", "🐦", SoundLayer.NATURE),
+    OCEAN_WAVES("Ocean Waves", "Waves on a beach", "🌊", SoundLayer.NATURE),
+    NIGHT_CRICKETS("Night Crickets", "Warm summer night", "🦗", SoundLayer.NATURE),
     BROWN_NOISE("Brown Noise", "Deep, soft noise", "🟤", SoundLayer.NATURE),
     ;
 
@@ -55,27 +67,46 @@ class Pcm(val samples: ShortArray, val sampleRate: Int, val channels: Int) {
  */
 object SoundSynth {
     const val TONE_RATE = 44_100
-    private const val TONE_AMP = 0.22f
+    private const val TONE_AMP = 0.18f
 
     fun render(sound: Soundscape): Pcm = when (sound) {
         Soundscape.COMFORT -> tone(174)
         Soundscape.RESTORE -> tone(285)
+        Soundscape.RELEASE -> tone(396)
+        Soundscape.RENEW -> tone(417)
         Soundscape.HEADACHE_CALM -> tone(432)
         Soundscape.WARM_GLOW -> tone(528)
+        Soundscape.HARMONY -> tone(639)
+        Soundscape.CLARITY -> tone(741)
+        Soundscape.INTUITION -> tone(852)
+        Soundscape.STILLNESS -> tone(963)
         Soundscape.DEEP_FOCUS -> binaural(carrier = 200, beat = 40)
         Soundscape.REST -> binaural(carrier = 200, beat = 10)
+        Soundscape.DREAM -> binaural(carrier = 180, beat = 6)
         Soundscape.DEEP_SLEEP -> binaural(carrier = 150, beat = 2)
         else -> throw IllegalArgumentException("${sound.name} is a bundled nature loop, not a tone")
     }
 
+    /**
+     * Mastering gain for a pure tone so every tone sounds about equally loud: ears (and phone
+     * speakers) are much less sensitive low down, so lower tones get up to +5 dB and higher ones
+     * are trimmed, a partial equal-loudness correction around 500 Hz. Peaks stay at or below
+     * -10 dBFS, leaving headroom for the nature layer.
+     */
+    fun loudnessGain(freqHz: Int): Float {
+        val octavesFrom500 = kotlin.math.ln(freqHz / 500.0) / kotlin.math.ln(2.0)
+        val db = (-3.2 * octavesFrom500).coerceIn(-2.5, 5.0)
+        return Math.pow(10.0, db / 20).toFloat()
+    }
+
     /** One second of an integer-Hz sine: a whole number of cycles, so the loop seam is perfect. */
-    fun tone(freqHz: Int, rate: Int = TONE_RATE, amp: Float = TONE_AMP): Pcm {
+    fun tone(freqHz: Int, rate: Int = TONE_RATE, amp: Float = TONE_AMP * loudnessGain(freqHz)): Pcm {
         val out = ShortArray(rate) { i -> toShort(amp * sin(2 * PI * freqHz * i / rate).toFloat()) }
         return Pcm(out, rate, 1)
     }
 
     /** Stereo binaural beat: [carrier] Hz left, [carrier] + [beat] Hz right, one-second seamless loop. */
-    fun binaural(carrier: Int, beat: Int, rate: Int = TONE_RATE, amp: Float = TONE_AMP): Pcm {
+    fun binaural(carrier: Int, beat: Int, rate: Int = TONE_RATE, amp: Float = TONE_AMP * loudnessGain(carrier)): Pcm {
         val out = ShortArray(rate * 2)
         for (i in 0 until rate) {
             out[2 * i] = toShort(amp * sin(2 * PI * carrier * i / rate).toFloat())

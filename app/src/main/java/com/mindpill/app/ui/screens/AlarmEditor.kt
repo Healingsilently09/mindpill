@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mindpill.app.clock.ClockPermissions
 import com.mindpill.app.data.Alarm
@@ -38,6 +37,8 @@ import com.mindpill.app.ui.components.*
 import com.mindpill.app.ui.containerViewModel
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.util.Permissions
+import com.mindpill.app.util.SystemChecks
+import com.mindpill.app.util.rememberSystemCheck
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -210,28 +211,24 @@ fun AlarmOptionsEditor(options: AlarmDefaults, onChange: (AlarmDefaults) -> Unit
 fun AlarmSettingsScreen(onBack: () -> Unit) {
     val vm = containerViewModel { ClockViewModel(it) }
     val prefs by vm.prefs.collectAsStateWithLifecycle()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-            Text("Alarm settings", style = MaterialTheme.typography.headlineMedium)
+    MindScreen("Alarm settings", "Defaults and what alarms need to ring", onBack = onBack) {
+        item("permissions") { ClockPermissionCard(showWhenAllGranted = true) }
+        item("defaults") {
+            MindCard {
+                SectionLabel("Defaults for new alarms")
+                AlarmOptionsEditor(prefs.defaults) { vm.setDefaults(it) }
+            }
         }
-        ClockPermissionCard(showWhenAllGranted = true)
-        MindCard {
-            SectionLabel("Defaults for new alarms")
-            AlarmOptionsEditor(prefs.defaults) { vm.setDefaults(it) }
+        item("privacy") {
+            MindCard {
+                SectionLabel("Private & offline")
+                Text(
+                    "Alarms are scheduled with Android's own alarm clock service and ring from your phone. Nothing is synced or sent anywhere.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MindColors.TextSecondary,
+                )
+            }
         }
-        MindCard {
-            SectionLabel("Private & offline")
-            Text(
-                "Alarms are scheduled with Android's own alarm clock service and ring from your phone. Nothing is synced or sent anywhere.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MindColors.TextSecondary,
-            )
-        }
-        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -239,15 +236,10 @@ fun AlarmSettingsScreen(onBack: () -> Unit) {
 @Composable
 fun ClockPermissionCard(showWhenAllGranted: Boolean = false) {
     val context = LocalContext.current
-    var exact by remember { mutableStateOf(true) }
-    var fullScreen by remember { mutableStateOf(true) }
-    var notifications by remember { mutableStateOf(true) }
-    LifecycleResumeEffect(Unit) {
-        exact = ClockPermissions.canScheduleExact(context)
-        fullScreen = ClockPermissions.canUseFullScreen(context)
-        notifications = ClockPermissions.notificationsOk(context)
-        onPauseOrDispose { }
-    }
+    // Read off the main thread on resume; default to "granted" so the card never flashes in.
+    val exact by rememberSystemCheck(SystemChecks.EXACT_ALARMS, default = true)
+    val fullScreen by rememberSystemCheck(SystemChecks.FULL_SCREEN, default = true)
+    val notifications by rememberSystemCheck(SystemChecks.ALARM_NOTIFICATIONS, default = true)
     val allOk = exact && fullScreen && notifications
     if (allOk && !showWhenAllGranted) return
     MindCard {

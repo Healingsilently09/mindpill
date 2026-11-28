@@ -34,6 +34,8 @@
 | **Blocks** | 24h "Your day" timeline with a **Now** marker; Night Lock (custom curfew), At My Limit, Cooldown ("X reels every Y hours"), custom focus schedules, Strict Lock (30-second breathing countdown before anything can be switched off) |
 | **Battle** | Offline solo discipline challenges, milestone badges, a daily-goal streak tracker |
 | **Progress** | Daily/Weekly toggle, date switcher, hourly or daily bar chart, Total Reels and Time Spent, Instagram vs YouTube breakdown, 7-day streak circles |
+| **Clock** | Smart Alarms (gentle volume, dismiss challenges), one-tap habit timers, world clock, all offline |
+| **Calm** | Two-layer mixer: 10 Solfeggio tones (174–963 Hz) and 4 binaural beats (40 Hz gamma, 10 Hz alpha, 6 Hz theta, 2 Hz delta) over 7 nature loops (Heavy Rain, Waterfall, Mountain Wind, Morning Birds, Ocean Waves, Night Crickets: real CC0 field recordings, plus Brown Noise), with a sleep timer. Sources: [`tools/soundscapes/SOURCES.md`](tools/soundscapes/SOURCES.md) |
 | **Settings** | Daily limit, floating pill size, mood preview, permission wizard, 18+ Shield (custom keywords and domains, strict countdown lock) |
 
 The **Brain Mascot** changes mood with the share of your daily limit you've used: Happy (under 50%), Focused (50–79%), Worried (80–99%), Dizzy (100% and over).

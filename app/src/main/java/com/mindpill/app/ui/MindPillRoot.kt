@@ -38,10 +38,10 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -74,10 +74,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mindpill.app.appContainer
 import com.mindpill.app.ui.components.GlassBackground
 import com.mindpill.app.ui.components.GlassBlur
+import com.mindpill.app.ui.components.LocalBottomChrome
 import com.mindpill.app.ui.components.LocalGlassBlur
 import com.mindpill.app.ui.components.LocalLockPin
 import com.mindpill.app.ui.components.LocalPageVisible
@@ -105,10 +107,11 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     BATTLE("Battle", Icons.Rounded.EmojiEvents),
     PROGRESS("Progress", Icons.Rounded.Insights),
     CLOCK("Clock", Icons.Rounded.Alarm),
+    CALM("Calm", Icons.Rounded.Spa),
 }
 
 /** Full-screen pages pushed over the tabs. */
-private enum class Screen { SETTINGS, CALM, ALARM_SETTINGS, ONBOARDING }
+private enum class Screen { SETTINGS, ALARM_SETTINGS, ONBOARDING }
 
 @Composable
 fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
@@ -181,9 +184,12 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
             tabs.select(Tab.CLOCK.ordinal, animate = false)
         }
     }
-    // Opened from the Focus & Calm notification.
+    // Opened from the Focus & Calm notification: the Calm tab, beside Clock.
     LaunchedEffect(openCalmRequest) {
-        if (openCalmRequest > 0 && tabsReady) push(Screen.CALM)
+        if (openCalmRequest > 0 && tabsReady) {
+            stack.clear()
+            tabs.select(Tab.CALM.ordinal, animate = false)
+        }
     }
 
     val transition = updateTransition(stack.toList(), label = "stack")
@@ -197,7 +203,7 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
                 visible = stack.isEmpty(),
                 onSettings = { push(Screen.SETTINGS) },
                 onSetup = { push(Screen.ONBOARDING) },
-                onOpenCalm = { push(Screen.CALM) },
+                onOpenCalm = { scope.launch { tabs.select(Tab.CALM.ordinal) } },
                 onAlarmSettings = { push(Screen.ALARM_SETTINGS) },
                 modifier = Modifier
                     .graphicsLayer {
@@ -261,7 +267,6 @@ private fun PushedScreen(
 ) {
     when (screen) {
         Screen.SETTINGS -> SettingsScreen(onBack = onBack, onRunWizard = onRunWizard)
-        Screen.CALM -> CalmScreen(onBack = onBack)
         Screen.ALARM_SETTINGS -> AlarmSettingsScreen(onBack = onBack)
         Screen.ONBOARDING -> OnboardingScreen(onDone = onOnboardingDone)
     }
@@ -314,13 +319,9 @@ private fun MainTabs(
 ) {
     val scope = rememberCoroutineScope()
     val select: (Tab) -> Unit = { tab -> scope.launch { tabs.select(tab.ordinal) } }
-    Scaffold(
-        modifier = modifier,
-        containerColor = Color.Transparent,
-        contentColor = MindColors.TextPrimary,
-        bottomBar = { GlassNavBar(tabs.current, select) },
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
+    // Pages run edge to edge and scroll under the floating tab bar, which live-blurs them.
+    Box(modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalBottomChrome provides NavBarSpace) {
             Tab.entries.forEach { tab ->
                 val index = tab.ordinal
                 val shown = index == tabs.current
@@ -355,30 +356,35 @@ private fun MainTabs(
                             Tab.BATTLE -> BattleScreen(onSettings = onSettings)
                             Tab.PROGRESS -> ProgressScreen(onSettings = onSettings)
                             Tab.CLOCK -> ClockScreen(onSettings = onSettings, onAlarmSettings = onAlarmSettings)
+                            Tab.CALM -> CalmScreen(onSettings = onSettings)
                         }
                     }
                 }
             }
         }
+        GlassNavBar(tabs.current, select, Modifier.align(Alignment.BottomCenter))
     }
     // Back from another tab returns to Today first, as before (only while no page covers the tabs).
     BackHandler(enabled = visible && tabs.current != Tab.TODAY.ordinal) { select(Tab.TODAY) }
 }
 
+/** Bar height plus its margins: the space each page keeps clear at the bottom of its list. */
+private val NavBarSpace = 62.dp + 8.dp + 8.dp
+
 /**
- * Floating frosted navigation bar. It only ever sits over the static backdrop (content ends above
- * it), so its live blur never has to re-render while pages scroll or slide.
+ * Floating Liquid Glass tab bar: a compact six-item pill that live-blurs the page scrolling under
+ * it (half-resolution GPU blur, sampled from the page's list).
  */
 @Composable
-private fun GlassNavBar(selected: Int, onSelect: (Tab) -> Unit) {
+private fun GlassNavBar(selected: Int, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        Modifier
+        modifier
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .fillMaxWidth()
-            .height(68.dp)
-            .glass(RoundedCornerShape(28.dp), strong = true, elevation = 12.dp, live = true)
-            .padding(horizontal = 6.dp),
+            .height(62.dp)
+            .glass(RoundedCornerShape(31.dp), strong = true, elevation = 10.dp, live = true)
+            .padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -399,12 +405,12 @@ private fun NavItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: ()
         modifier
             .fillMaxHeight()
             .fluidPress(interaction)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(20.dp))
             .selectable(selected = selected, onClick = onClick, role = Role.Tab, interactionSource = interaction, indication = ripple()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(width = 56.dp, height = 30.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = 44.dp, height = 28.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -413,17 +419,20 @@ private fun NavItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: ()
                         scaleX = 0.6f + 0.4f * indicator
                         scaleY = 0.85f + 0.15f * indicator
                     }
-                    .clip(RoundedCornerShape(15.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(p.Amber),
             )
-            Icon(tab.icon, contentDescription = null, tint = lerp(p.TextSecondary, p.OnAmber, t), modifier = Modifier.size(22.dp))
+            Icon(tab.icon, contentDescription = null, tint = lerp(p.TextSecondary, p.OnAmber, t), modifier = Modifier.size(20.dp))
         }
         Text(
             tab.label,
-            style = MaterialTheme.typography.labelMedium,
+            style = NavLabelStyle,
             color = lerp(p.TextSecondary, p.Accent, t),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(top = 2.dp),
+            maxLines = 1,
+            modifier = Modifier.padding(top = 1.dp),
         )
     }
 }
+
+private val NavLabelStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.5.sp, lineHeight = 13.sp, letterSpacing = 0.sp)

@@ -65,9 +65,13 @@ data class GlassBlur(val state: HazeState?, val enabled: Boolean) {
 
 val LocalGlassBlur = staticCompositionLocalOf { GlassBlur(state = null, enabled = false) }
 
-/** Blur layers: the ambient backdrop is the only blur source; floating chrome sits above it. */
+/**
+ * Blur layers: the ambient backdrop sits below each screen's scrolling list; the floating chrome
+ * (top bars, tab bar) sits above both and blurs whatever passes under it.
+ */
 object GlassLayer {
     const val BACKDROP = 0f
+    const val CONTENT = 1f
 }
 
 /**
@@ -108,10 +112,9 @@ fun rememberBlurAvailable(): Boolean {
  * Nothing here animates or re-blurs: brushes are built once per palette and shared by every card,
  * so scrolling lists of cards is pure display-list replay.
  *
- * [live] = true: real-time backdrop blur (Haze, GPU RenderEffect) for the one overlay that floats
- * over the app, the navigation bar. It samples only the static backdrop layer at half resolution
- * with no noise, so it never re-renders while pages scroll or slide, and falls back to the tint
- * when the device can't blur.
+ * [live] = true: real-time backdrop blur (Haze, GPU RenderEffect) for chrome that floats over
+ * scrolling content (the tab bar). It samples at half resolution with no noise, and falls back to
+ * the tint when the device can't blur. Cards stay non-live, so a scrolling list never blurs itself.
  */
 @Composable
 fun Modifier.glass(
@@ -195,7 +198,7 @@ fun Modifier.glassSource(layer: Float): Modifier {
 }
 
 /**
- * App-wide backdrop: the base colour with three large, soft colour orbs (the bottom blur layer).
+ * App-wide backdrop: the base colour with four large, soft colour orbs (the bottom blur layer).
  * Drawn once per size or palette change (cached), never per frame.
  */
 @Composable
@@ -211,12 +214,15 @@ fun GlassBackground(modifier: Modifier = Modifier, content: @Composable BoxScope
                     val h = size.height
                     fun orb(color: Color, x: Float, y: Float, r: Float) =
                         Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = Offset(x, y), radius = r)
-                    val amber = orb(p.OrbAmber, w * 0.12f, h * 0.06f, w * 0.85f)
-                    val rose = orb(p.OrbRose, w * 1.05f, h * 0.42f, w * 0.75f)
-                    val violet = orb(p.OrbViolet, w * 0.15f, h * 0.98f, w * 0.9f)
+                    // A soft mesh of four light pools, so translucent glass always has colour to show.
+                    val amber = orb(p.OrbAmber, w * 0.12f, h * 0.06f, w * 0.9f)
+                    val sky = orb(p.OrbSky, w * 0.95f, h * 0.12f, w * 0.7f)
+                    val rose = orb(p.OrbRose, w * 1.05f, h * 0.5f, w * 0.8f)
+                    val violet = orb(p.OrbViolet, w * 0.1f, h * 0.92f, w * 0.95f)
                     onDrawBehind {
                         drawRect(p.Background)
                         drawRect(amber)
+                        drawRect(sky)
                         drawRect(rose)
                         drawRect(violet)
                     }

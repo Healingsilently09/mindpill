@@ -3,8 +3,6 @@
 package com.mindpill.app.ui.screens
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -34,110 +32,111 @@ fun BlocksScreen(onSettings: () -> Unit) {
     var editingNight by remember { mutableStateOf<Boolean?>(null) } // true=start, false=end
     var addingSchedule by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        ScreenHeader("Blocks", "Decide when Reels & Shorts are off-limits", onSettings)
-
-        MindCard {
-            SectionLabel("Your day")
-            DayTimelineBar(st.segments, st.nowMinute)
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val d = st.decision
-                Icon(if (d.blocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, tint = if (d.blocked) MindColors.Accent else MindColors.Good)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (d.blocked) "Locked · ${d.reason?.title}${d.until?.let { " until ${it.format(UNTIL_FORMAT)}" }.orEmpty()}" else "Reels & Shorts are open right now",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MindColors.TextPrimary,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Legend(MindColors.Night, "Night Lock")
-                Legend(MindColors.Amber, "Schedules")
-                Legend(MindColors.Good.copy(alpha = 0.5f), "Open")
-            }
-        }
-
-        MindCard {
-            ToggleRow(
-                Icons.Rounded.Bedtime, "Night Lock",
-                "Curfew ${TimeWindow.formatMinute(s.nightStartMinute)} – ${TimeWindow.formatMinute(s.nightEndMinute)}",
-                s.nightLockEnabled,
-                { on -> if (on) vm.setNightLock(true) else gate.request("Turn off Night Lock") { vm.setNightLock(false) } },
-                tint = MindColors.Night,
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { editingNight = true }, modifier = Modifier.weight(1f)) {
-                    Text("From ${TimeWindow.formatMinute(s.nightStartMinute)}")
+    MindScreen("Blocks", "Decide when Reels & Shorts are off-limits", onSettings = onSettings) {
+        item("b1") {
+            MindCard {
+                SectionLabel("Your day")
+                DayTimelineBar(st.segments, st.nowMinute)
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val d = st.decision
+                    Icon(if (d.blocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, tint = if (d.blocked) MindColors.Accent else MindColors.Good)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (d.blocked) "Locked · ${d.reason?.title}${d.until?.let { " until ${it.format(UNTIL_FORMAT)}" }.orEmpty()}" else "Reels & Shorts are open right now",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MindColors.TextPrimary,
+                    )
                 }
-                OutlinedButton(onClick = { editingNight = false }, modifier = Modifier.weight(1f)) {
-                    Text("To ${TimeWindow.formatMinute(s.nightEndMinute)}")
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Legend(MindColors.Night, "Night Lock")
+                    Legend(MindColors.Amber, "Schedules")
+                    Legend(MindColors.Good.copy(alpha = 0.5f), "Open")
                 }
             }
         }
-
-        MindCard {
-            ToggleRow(
-                Icons.Rounded.Speed, "At My Limit",
-                "Auto-lock once you hit ${s.dailyLimit} reels",
-                s.atLimitEnabled,
-                { on -> if (on) vm.setAtLimit(true) else gate.request("Turn off At My Limit") { vm.setAtLimit(false) } },
-            )
-        }
-
-        MindCard {
-            ToggleRow(
-                Icons.Rounded.HourglassBottom, "Cooldown",
-                "${s.cooldownReels} reels every ${s.cooldownHours} ${if (s.cooldownHours == 1) "hour" else "hours"}",
-                s.cooldownEnabled,
-                { on -> if (on) vm.setCooldown(true) else gate.request("Turn off Cooldown") { vm.setCooldown(false) } },
-            )
-            Spacer(Modifier.height(8.dp))
-            Stepper("Reels", s.cooldownReels, 1..100, { v ->
-                if (v > s.cooldownReels) gate.request("Allow more reels per cooldown") { vm.setCooldownRule(v, s.cooldownHours) }
-                else vm.setCooldownRule(v, s.cooldownHours)
-            })
-            Stepper("Hours", s.cooldownHours, 1..12, { v ->
-                if (v < s.cooldownHours) gate.request("Shorten the cooldown window") { vm.setCooldownRule(s.cooldownReels, v) }
-                else vm.setCooldownRule(s.cooldownReels, v)
-            }, suffix = "h")
-        }
-
-        MindCard {
-            SectionLabel("Focus schedules")
-            if (st.schedules.isEmpty()) {
-                Text("Add study or work windows when Reels & Shorts stay locked.", style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
-            }
-            st.schedules.forEach { sch ->
-                ScheduleRow(
-                    sch,
-                    onToggle = { on -> if (on) vm.setScheduleEnabled(sch, true) else gate.request("Pause \"${sch.name}\"") { vm.setScheduleEnabled(sch, false) } },
-                    onDelete = { gate.request("Delete \"${sch.name}\"") { vm.deleteSchedule(sch) } },
+        item("b2") {
+            MindCard {
+                ToggleRow(
+                    Icons.Rounded.Bedtime, "Night Lock",
+                    "Curfew ${TimeWindow.formatMinute(s.nightStartMinute)} – ${TimeWindow.formatMinute(s.nightEndMinute)}",
+                    s.nightLockEnabled,
+                    { on -> if (on) vm.setNightLock(true) else gate.request("Turn off Night Lock") { vm.setNightLock(false) } },
+                    tint = MindColors.Night,
                 )
-                HorizontalDivider(color = MindColors.Outline.copy(alpha = 0.5f))
-            }
-            Spacer(Modifier.height(8.dp))
-            FilledTonalButton(onClick = { addingSchedule = true }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.Add, null)
-                Spacer(Modifier.width(6.dp))
-                Text("Add Schedule")
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { editingNight = true }, modifier = Modifier.weight(1f)) {
+                        Text("From ${TimeWindow.formatMinute(s.nightStartMinute)}")
+                    }
+                    OutlinedButton(onClick = { editingNight = false }, modifier = Modifier.weight(1f)) {
+                        Text("To ${TimeWindow.formatMinute(s.nightEndMinute)}")
+                    }
+                }
             }
         }
-
-        MindCard {
-            ToggleRow(
-                Icons.Rounded.Shield, "Strict Lock",
-                "Turning any lock off needs a 30-second breathing countdown",
-                s.strictLock,
-                { on -> if (on) vm.setStrictLock(true) else gate.request("Turn off Strict Lock") { vm.setStrictLock(false) } },
-            )
+        item("b3") {
+            MindCard {
+                ToggleRow(
+                    Icons.Rounded.Speed, "At My Limit",
+                    "Auto-lock once you hit ${s.dailyLimit} reels",
+                    s.atLimitEnabled,
+                    { on -> if (on) vm.setAtLimit(true) else gate.request("Turn off At My Limit") { vm.setAtLimit(false) } },
+                )
+            }
         }
-        Spacer(Modifier.height(8.dp))
+        item("b4") {
+            MindCard {
+                ToggleRow(
+                    Icons.Rounded.HourglassBottom, "Cooldown",
+                    "${s.cooldownReels} reels every ${s.cooldownHours} ${if (s.cooldownHours == 1) "hour" else "hours"}",
+                    s.cooldownEnabled,
+                    { on -> if (on) vm.setCooldown(true) else gate.request("Turn off Cooldown") { vm.setCooldown(false) } },
+                )
+                Spacer(Modifier.height(8.dp))
+                Stepper("Reels", s.cooldownReels, 1..100, { v ->
+                    if (v > s.cooldownReels) gate.request("Allow more reels per cooldown") { vm.setCooldownRule(v, s.cooldownHours) }
+                    else vm.setCooldownRule(v, s.cooldownHours)
+                })
+                Stepper("Hours", s.cooldownHours, 1..12, { v ->
+                    if (v < s.cooldownHours) gate.request("Shorten the cooldown window") { vm.setCooldownRule(s.cooldownReels, v) }
+                    else vm.setCooldownRule(s.cooldownReels, v)
+                }, suffix = "h")
+            }
+        }
+        item("b5") {
+            MindCard {
+                SectionLabel("Focus schedules")
+                if (st.schedules.isEmpty()) {
+                    Text("Add study or work windows when Reels & Shorts stay locked.", style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
+                }
+                st.schedules.forEach { sch ->
+                    ScheduleRow(
+                        sch,
+                        onToggle = { on -> if (on) vm.setScheduleEnabled(sch, true) else gate.request("Pause \"${sch.name}\"") { vm.setScheduleEnabled(sch, false) } },
+                        onDelete = { gate.request("Delete \"${sch.name}\"") { vm.deleteSchedule(sch) } },
+                    )
+                    HorizontalDivider(color = MindColors.Outline.copy(alpha = 0.5f))
+                }
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(onClick = { addingSchedule = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.Add, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Schedule")
+                }
+            }
+        }
+        item("b6") {
+            MindCard {
+                ToggleRow(
+                    Icons.Rounded.Shield, "Strict Lock",
+                    "Turning any lock off needs a 30-second breathing countdown",
+                    s.strictLock,
+                    { on -> if (on) vm.setStrictLock(true) else gate.request("Turn off Strict Lock") { vm.setStrictLock(false) } },
+                )
+            }
+        }
     }
 
     editingNight?.let { isStart ->

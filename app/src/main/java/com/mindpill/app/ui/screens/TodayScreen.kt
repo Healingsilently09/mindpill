@@ -9,8 +9,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -22,7 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mindpill.app.domain.MoodCalculator
 import com.mindpill.app.ui.LongVideoToday
@@ -38,7 +35,8 @@ import com.mindpill.app.ui.components.*
 import com.mindpill.app.ui.containerViewModel
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.ui.theme.color
-import com.mindpill.app.util.Permissions
+import com.mindpill.app.util.SystemChecks
+import com.mindpill.app.util.rememberSystemCheck
 import java.time.format.DateTimeFormatter
 
 private val DATE_FORMAT = DateTimeFormatter.ofPattern("EEEE, MMM d")
@@ -50,11 +48,8 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
     val s by vm.state.collectAsStateWithLifecycle()
     val long by vm.longVideo.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var trackingOn by remember { mutableStateOf(true) }
-    LifecycleResumeEffect(Unit) {
-        trackingOn = Permissions.isAccessibilityEnabled(context)
-        onPauseOrDispose { }
-    }
+    // Read off the main thread on every resume; defaults to "on" so the warning never flashes.
+    val trackingOn by rememberSystemCheck(SystemChecks.ACCESSIBILITY, default = true)
     val gate = rememberStrictGate(s.strictLock)
     var editingLimit by remember { mutableStateOf(false) }
     // Lowering is instant; raising goes through Strict Lock (and the PIN, if one is set).
@@ -79,13 +74,8 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
     val status = MoodCalculator.statusFor(mood)
     val left = MoodCalculator.remaining(s.count, s.limit)
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        ScreenHeader("Today", s.today.format(DATE_FORMAT), onSettings)
-
-        if (!trackingOn) {
+    MindScreen("Today", s.today.format(DATE_FORMAT), onSettings = onSettings) {
+        if (!trackingOn) item("tracking") {
             MindCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.WarningAmber, null, tint = MindColors.Caution)
@@ -100,9 +90,9 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
             }
         }
 
-        MindCard {
+        item("ring") { MindCard {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                ProgressRing(fraction = MoodCalculator.fraction(s.count, s.limit), color = status.color()) {
+                ProgressRing(fraction = MoodCalculator.fraction(s.count, s.limit), color = status.color(), size = 200.dp, stroke = 16.dp) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("${s.count}", style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Bold, color = MindColors.TextPrimary)
                         Text(
@@ -123,11 +113,11 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
                     onEdit = { editingLimit = true },
                 )
             }
-        }
+        } }
 
-        MindCard {
+        item("mood") { MindCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BrainMascot(mood, size = 110.dp)
+                BrainMascot(mood, size = 96.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     SectionLabel("Brain mood")
@@ -135,9 +125,9 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
                     Text(mood.message, style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
                 }
             }
-        }
+        } }
 
-        if (s.decision.blocked) {
+        if (s.decision.blocked) item("locked") {
             MindCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lock, null, tint = MindColors.Accent)
@@ -155,7 +145,7 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
             }
         }
 
-        MindCard {
+        item("lock") { MindCard {
             ToggleRow(
                 icon = Icons.Rounded.Lock,
                 title = "Lock Reels & Shorts",
@@ -165,19 +155,21 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
                     if (on) vm.setManualLock(true) else gate.request("Unlock Reels & Shorts") { vm.setManualLock(false) }
                 },
             )
+        } }
+
+        item("long") { LongVideoCard(long) }
+
+        item("calm") { CalmEntryCard(onOpenCalm) }
+
+        item("footer") {
+            Text(
+                "Private by design · works 100% offline",
+                style = MaterialTheme.typography.bodySmall,
+                color = MindColors.TextMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-
-        LongVideoCard(long)
-
-        CalmEntryCard(onOpenCalm)
-
-        Text(
-            "Private by design · works 100% offline",
-            style = MaterialTheme.typography.bodySmall,
-            color = MindColors.TextMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-        )
     }
 }
 
@@ -283,7 +275,7 @@ private fun CalmEntryCard(onOpen: () -> Unit) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("Focus & Calm", style = MaterialTheme.typography.titleMedium)
-                Text("Gentle tones and nature sounds, fully offline", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
+                Text("Tones and real nature recordings, fully offline", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
             }
             Icon(Icons.Rounded.ChevronRight, null, tint = MindColors.TextSecondary)
         }

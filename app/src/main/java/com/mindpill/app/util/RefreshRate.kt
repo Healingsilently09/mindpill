@@ -16,21 +16,25 @@ object RefreshRate {
     fun apply(activity: Activity) {
         val display = currentDisplay(activity) ?: return
         val powerSave = activity.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-        val target = if (powerSave) 0 else fastestModeId(display)
+        val mode = if (powerSave) null else fastestMode(display)
         val window = activity.window
         val lp = window.attributes
-        if (lp.preferredDisplayModeId != target) {
-            lp.preferredDisplayModeId = target
+        val modeId = mode?.modeId ?: 0
+        val rate = mode?.refreshRate ?: 0f
+        // Both hints: the mode id picks the panel mode, the rate keeps vendors' frame-rate
+        // policies (which may ignore the mode id) from dropping back to 60 Hz while we animate.
+        if (lp.preferredDisplayModeId != modeId || lp.preferredRefreshRate != rate) {
+            lp.preferredDisplayModeId = modeId
+            lp.preferredRefreshRate = rate
             window.attributes = lp
         }
     }
 
-    private fun fastestModeId(display: Display): Int {
+    private fun fastestMode(display: Display): Display.Mode? {
         val current = display.mode
         return display.supportedModes
             .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
             .maxByOrNull { it.refreshRate }
-            ?.modeId ?: 0
     }
 
     private fun currentDisplay(activity: Activity): Display? =
