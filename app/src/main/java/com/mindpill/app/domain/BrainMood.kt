@@ -8,8 +8,11 @@ enum class BrainMood(val label: String, val message: String) {
     DIZZY("Dizzy", "Limit reached. Time to rest your mind."),
 }
 
-/** Traffic-light status used for colours across the app, widget and pill. */
+/** Traffic-light status used for colours across the app and widget. */
 enum class UsageStatus { GOOD, CAUTION, OVER }
+
+/** Floating-pill counter alert: stays neutral until 80% of the limit, warns until 100%, then alarms. */
+enum class PillAlert { NORMAL, CAUTION, OVER }
 
 object MoodCalculator {
     const val FOCUSED_AT = 0.5f
@@ -40,4 +43,13 @@ object MoodCalculator {
     fun statusFor(count: Int, limit: Int): UsageStatus = statusFor(moodFor(count, limit))
 
     fun remaining(count: Int, limit: Int): Int = (limit - count).coerceAtLeast(0)
+
+    fun pillAlert(count: Int, limit: Int): PillAlert {
+        val f = fraction(count, limit)
+        return when {
+            f >= DIZZY_AT -> PillAlert.OVER
+            f >= WORRIED_AT -> PillAlert.CAUTION
+            else -> PillAlert.NORMAL
+        }
+    }
 }

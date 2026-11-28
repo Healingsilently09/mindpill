@@ -26,4 +26,10 @@ class DailyLimitTest {
         assertTrue(AppSettings().dailyLimit in range)
         AppSettings.LIMIT_PRESETS.forEach { assertTrue("$it out of range", it in range) }
     }
+
+    @Test fun `pill sizes are compact, ordered, and default to medium`() {
+        assertEquals(listOf(26, 34, 44), PillSize.entries.map { it.dp })
+        assertEquals(PillSize.MEDIUM, AppSettings().pillSize)
+        assertTrue(PillSize.entries.all { it.dp <= 44 })
+    }
 }

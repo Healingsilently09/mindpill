@@ -4,11 +4,11 @@
   The first layer's rounded shape also defines the outline that the system background blur is clipped to.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Body: warm obsidian tint -->
+    <!-- Body: clean frosted dark tint -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="100dp" />
-            <gradient android:angle="270" android:startColor="#5C2E2820" android:endColor="#73151310" />
+            <gradient android:angle="270" android:startColor="#4D161412" android:endColor="#66100E0C" />
         </shape>
     </item>
     <!-- Sheen: soft light falling from the top edge -->
@@ -18,11 +18,11 @@
             <gradient android:angle="270" android:startColor="#47FFFFFF" android:centerColor="#0DFFFFFF" android:endColor="#00FFFFFF" />
         </shape>
     </item>
-    <!-- Rim: thin warm-white edge, like light catching glass -->
+    <!-- Rim: crisp bright specular edge -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="100dp" />
-            <stroke android:width="1dp" android:color="#66FFE6BD" />
+            <stroke android:width="1dp" android:color="#66FFFFFF" />
         </shape>
     </item>
 </layer-list>

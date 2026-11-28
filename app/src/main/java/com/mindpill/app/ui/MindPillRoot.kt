@@ -12,7 +12,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -73,7 +72,6 @@ import com.mindpill.app.ui.components.fluidPress
 import com.mindpill.app.ui.components.glass
 import com.mindpill.app.ui.components.glassSource
 import com.mindpill.app.ui.components.rememberBlurAvailable
-import com.mindpill.app.ui.components.transitionBlur
 import dev.chrisbanes.haze.HazeState
 import com.mindpill.app.ui.screens.BattleScreen
 import com.mindpill.app.ui.screens.BlocksScreen
@@ -134,18 +132,19 @@ private fun SystemBarsFor(dark: Boolean) {
     }
 }
 
-// Spring-driven screen transitions: tabs cross-fade with a slight depth scale, pushed screens slide.
+// Snappy, transform-only screen transitions (GPU fade/scale/slide on a stiff spring, ~200-240 ms).
+// No blur or offscreen effects during navigation, so frames stay smooth on mid-range GPUs.
 private val tabEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    fadeIn(MindMotion.standard()) + scaleIn(MindMotion.standard(), initialScale = 0.97f)
+    fadeIn(MindMotion.screen()) + scaleIn(MindMotion.screen(), initialScale = 0.98f)
 }
 private val tabExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    fadeOut(MindMotion.quick()) + scaleOut(MindMotion.quick(), targetScale = 1.02f)
+    fadeOut(MindMotion.screen())
 }
 private val pushEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    slideInHorizontally(MindMotion.offset) { it / 3 } + fadeIn(MindMotion.standard())
+    slideInHorizontally(MindMotion.screenOffset) { it / 8 } + fadeIn(MindMotion.screen())
 }
 private val pushPopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    slideOutHorizontally(MindMotion.offset) { it / 3 } + fadeOut(MindMotion.quick())
+    slideOutHorizontally(MindMotion.screenOffset) { it / 8 } + fadeOut(MindMotion.screen())
 }
 
 @Composable
@@ -170,20 +169,20 @@ private fun AppNavigation(start: String) {
             popEnterTransition = tabEnter,
             popExitTransition = tabExit,
         ) {
-            composable(Tab.TODAY.route) { Box(transitionBlur()) { TodayScreen(onSettings = openSettings, onSetup = { nav.navigate(ONBOARDING) }) } }
-            composable(Tab.BLOCKS.route) { Box(transitionBlur()) { BlocksScreen(onSettings = openSettings) } }
-            composable(Tab.BATTLE.route) { Box(transitionBlur()) { BattleScreen(onSettings = openSettings) } }
-            composable(Tab.PROGRESS.route) { Box(transitionBlur()) { ProgressScreen(onSettings = openSettings) } }
+            composable(Tab.TODAY.route) { TodayScreen(onSettings = openSettings, onSetup = { nav.navigate(ONBOARDING) }) }
+            composable(Tab.BLOCKS.route) { BlocksScreen(onSettings = openSettings) }
+            composable(Tab.BATTLE.route) { BattleScreen(onSettings = openSettings) }
+            composable(Tab.PROGRESS.route) { ProgressScreen(onSettings = openSettings) }
             composable(SETTINGS, enterTransition = pushEnter, popExitTransition = pushPopExit) {
-                Box(transitionBlur()) { SettingsScreen(onBack = { nav.popBackStack() }, onRunWizard = { nav.navigate(ONBOARDING) }) }
+                SettingsScreen(onBack = { nav.popBackStack() }, onRunWizard = { nav.navigate(ONBOARDING) })
             }
             composable(ONBOARDING, enterTransition = pushEnter, popExitTransition = pushPopExit) {
-                Box(transitionBlur()) { OnboardingScreen(onDone = {
+                OnboardingScreen(onDone = {
                     nav.navigate(Tab.TODAY.route) {
                         popUpTo(nav.graph.id) { inclusive = true }
                         launchSingleTop = true
                     }
-                }) }
+                })
             }
         }
     }
@@ -198,7 +197,7 @@ private fun GlassNavBar(nav: NavHostController, route: String?) {
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .fillMaxWidth()
             .height(68.dp)
-            .glass(RoundedCornerShape(28.dp), strong = true, elevation = 18.dp)
+            .glass(RoundedCornerShape(28.dp), strong = true, elevation = 12.dp, live = true)
             .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,

@@ -11,8 +11,8 @@
 
     <ImageView
         android:id="@+id/pill_brain"
-        android:layout_width="52dp"
-        android:layout_height="52dp"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
         android:importantForAccessibility="no"
         android:src="@drawable/brain_happy" />
 
@@ -22,9 +22,9 @@
         android:layout_height="wrap_content"
         android:fontFeatureSettings="tnum"
         android:includeFontPadding="false"
-        android:shadowColor="#B3000000"
+        android:shadowColor="@color/pill_text_shadow"
         android:shadowDy="1"
-        android:shadowRadius="4"
-        android:textColor="@color/amber"
+        android:shadowRadius="3"
+        android:textColor="@color/pill_text_normal"
         android:textStyle="bold" />
 </LinearLayout>

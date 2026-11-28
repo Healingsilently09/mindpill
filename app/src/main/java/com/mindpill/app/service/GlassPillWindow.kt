@@ -1,5 +1,8 @@
 package com.mindpill.app.service
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Context
 import android.graphics.PixelFormat
@@ -9,10 +12,14 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import androidx.annotation.LayoutRes
 import androidx.annotation.RequiresApi
 import com.mindpill.app.R
 import java.util.function.Consumer
+import kotlin.math.roundToInt
 
 /**
  * A small overlay window with a frosted-glass background.
@@ -23,14 +30,24 @@ import java.util.function.Consumer
  * undimmed, non-focusable overlay [Dialog]. When blur is unavailable (older Android, low-end
  * devices, Battery Saver) it falls back to a denser frosted tint and switches back live when the
  * system re-enables blur. Only the background is blurred: the content on top stays crisp.
+ *
+ * Motion is transform-only on a hardware layer: a 180 ms fade + scale in/out (the blur ramps with
+ * it so it never pops) and a short overshoot snap to the nearest screen edge after a drag.
  */
 class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
 
     private val dialog = Dialog(context, R.style.Theme_MindPill_GlassPill)
     private val window: Window = checkNotNull(dialog.window)
     private val windowManager = context.getSystemService(WindowManager::class.java)
-    private val blurRadiusPx = (BLUR_RADIUS_DP * context.resources.displayMetrics.density).toInt()
+    private val metrics = context.resources.displayMetrics
+    private val blurRadiusPx = (BLUR_RADIUS_DP * metrics.density).toInt()
+    private val edgeMarginPx = (EDGE_MARGIN_DP * metrics.density).roundToInt()
     private var blurListener: Consumer<Boolean>? = null
+    private var blurActive = false
+    private var reveal = 1f
+    private var revealAnimator: ValueAnimator? = null
+    private var snapAnimator: ValueAnimator? = null
+    private var dismissed = false
 
     val content: View = LayoutInflater.from(dialog.context).inflate(layout, null, false)
 
@@ -54,11 +71,13 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
         applyGlass(isBlurAvailable())
     }
 
-    /** Shows the pill at the given position. Returns false if the system refused the window. */
+    /** Shows the pill at the given position with a quick fade + scale in. False if the system refused. */
     fun show(x: Int, y: Int): Boolean = runCatching {
         moveTo(x, y)
+        setReveal(0f)
         dialog.show()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) listenForBlurChanges()
+        animateReveal(to = 1f, interpolator = DecelerateInterpolator()) {}
     }.isSuccess
 
     fun moveTo(x: Int, y: Int) {
@@ -68,18 +87,102 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
         window.attributes = lp
     }
 
+    /** Glides to the nearest left/right edge (and back inside the screen vertically). */
+    fun snapToEdge(animate: Boolean = true, onSettled: (x: Int, y: Int) -> Unit = { _, _ -> }) {
+        val decor = window.decorView
+        val w = decor.width
+        val h = decor.height
+        if (w == 0 || h == 0) return
+        val startX = x
+        val startY = y
+        val targetX = if (startX + w / 2 < metrics.widthPixels / 2) edgeMarginPx else metrics.widthPixels - w - edgeMarginPx
+        val targetY = startY.coerceIn(edgeMarginPx, (metrics.heightPixels - h - edgeMarginPx).coerceAtLeast(edgeMarginPx))
+        snapAnimator?.cancel()
+        if (!animate) {
+            moveTo(targetX, targetY)
+            onSettled(targetX, targetY)
+            return
+        }
+        snapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = SNAP_MS
+            interpolator = OvershootInterpolator(0.9f)
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                moveTo(startX + ((targetX - startX) * f).roundToInt(), startY + ((targetY - startY) * f).roundToInt())
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = onSettled(targetX, targetY)
+            })
+            start()
+        }
+    }
+
+    /** Stops an in-flight edge snap (e.g. when the user grabs the pill again). */
+    fun cancelSnap() {
+        snapAnimator?.cancel()
+        snapAnimator = null
+    }
+
+    /** Fades and scales out, then removes the window. */
+    fun dismissAnimated() {
+        if (dismissed) return
+        cancelSnap()
+        animateReveal(to = 0f, interpolator = AccelerateInterpolator()) { dismiss() }
+    }
+
+    /** Removes the window immediately. */
     fun dismiss() {
+        if (dismissed) return
+        dismissed = true
+        revealAnimator?.cancel()
+        cancelSnap()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopListening()
         runCatching { dialog.dismiss() }
+    }
+
+    private fun animateReveal(to: Float, interpolator: android.animation.TimeInterpolator, onEnd: () -> Unit) {
+        revealAnimator?.cancel()
+        val decor = window.decorView
+        decor.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        revealAnimator = ValueAnimator.ofFloat(reveal, to).apply {
+            duration = REVEAL_MS
+            this.interpolator = interpolator
+            addUpdateListener { setReveal(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+                override fun onAnimationEnd(animation: Animator) {
+                    decor.setLayerType(View.LAYER_TYPE_NONE, null)
+                    if (!cancelled) onEnd()
+                }
+            })
+            start()
+        }
+    }
+
+    /** 0 = hidden, 1 = fully shown. Transform-only (alpha/scale), plus the blur ramp. */
+    private fun setReveal(f: Float) {
+        reveal = f
+        val decor = window.decorView
+        decor.alpha = f
+        val s = 0.82f + 0.18f * f
+        decor.scaleX = s
+        decor.scaleY = s
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurActive) {
+            window.setBackgroundBlurRadius((blurRadiusPx * f).roundToInt())
+        }
     }
 
     private fun isBlurAvailable(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager.isCrossWindowBlurEnabled
 
     private fun applyGlass(blur: Boolean) {
+        blurActive = blur
         window.setBackgroundDrawableResource(if (blur) R.drawable.glass_pill_bg else R.drawable.glass_pill_bg_solid)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            window.setBackgroundBlurRadius(if (blur) blurRadiusPx else 0)
+            window.setBackgroundBlurRadius(if (blur) (blurRadiusPx * reveal).roundToInt() else 0)
         }
     }
 
@@ -98,6 +201,9 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
     }
 
     private companion object {
-        const val BLUR_RADIUS_DP = 24
+        const val BLUR_RADIUS_DP = 20
+        const val EDGE_MARGIN_DP = 8
+        const val REVEAL_MS = 180L
+        const val SNAP_MS = 260L
     }
 }

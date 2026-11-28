@@ -29,6 +29,15 @@ object MindMotion {
     fun <T> calm(visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
         spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessLow, visibilityThreshold = visibilityThreshold)
 
+    /**
+     * Screen changes: critically damped and stiff, settling in about 200-250 ms with no bounce.
+     * Transform-only (fade/scale/slide on the GPU), so no layer or blur work during navigation.
+     */
+    fun <T> screen(visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium, visibilityThreshold = visibilityThreshold)
+
+    val screenOffset: FiniteAnimationSpec<IntOffset> = screen(IntOffset.VisibilityThreshold)
+
     val offset: FiniteAnimationSpec<IntOffset> = standard(IntOffset.VisibilityThreshold)
     val size: FiniteAnimationSpec<IntSize> = standard(IntSize.VisibilityThreshold)
 }

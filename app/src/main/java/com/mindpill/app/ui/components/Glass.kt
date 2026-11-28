@@ -5,10 +5,7 @@ package com.mindpill.app.ui.components
 import android.app.ActivityManager
 import android.os.Build
 import android.view.WindowManager
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
@@ -31,11 +28,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -97,51 +92,68 @@ fun rememberBlurAvailable(): Boolean {
 /**
  * Frosted glass surface with soft elevation.
  *
- * With live blur: the content behind is blurred in real time (Haze, GPU RenderEffect), then
- * tinted at the same opacity as the floating pill's glass. Without it: the pill's denser
- * fallback tint. Both get the pill's sheen and light-catching rim, plus a soft shadow.
+ * Default: crisp layered glass (tinted gradient body, top sheen, light-catching rim). There is no
+ * live blur, so scrolling lists and screen transitions never re-blur anything; brushes are cached
+ * per palette instead of being rebuilt on every recomposition.
+ *
+ * [live] = true: real-time backdrop blur (Haze, GPU RenderEffect) for the one static overlay that
+ * floats above moving content, the navigation bar. It samples at half resolution with no noise,
+ * and falls back to the tint when the device can't blur.
  */
 @Composable
-fun Modifier.glass(shape: Shape, strong: Boolean = false, elevation: Dp = if (strong) 14.dp else 6.dp): Modifier {
+fun Modifier.glass(
+    shape: Shape,
+    strong: Boolean = false,
+    elevation: Dp = if (strong) 14.dp else 4.dp,
+    live: Boolean = false,
+): Modifier {
     val p = MindColors
     val blur = LocalGlassBlur.current
+    val brushes = remember(p, strong) { GlassBrushes(p, strong) }
     val lifted = if (elevation > 0.dp) {
         this.shadow(elevation, shape, clip = false, ambientColor = p.Shadow, spotColor = p.Shadow)
     } else {
         this
     }
-    return if (blur.active) {
-        val style = HazeStyle(
-            backgroundColor = p.Background,
-            tint = HazeTint(if (strong) p.BlurTintStrong else p.BlurTint),
-            blurRadius = if (strong) StrongBlur else CardBlur,
-            noiseFactor = 0.05f,
-        )
+    return if (live && blur.active) {
+        val style = remember(p, strong) {
+            HazeStyle(
+                backgroundColor = p.Background,
+                tint = HazeTint(if (strong) p.BlurTintStrong else p.BlurTint),
+                blurRadius = if (strong) StrongBlur else CardBlur,
+                noiseFactor = 0f,
+            )
+        }
         lifted
             .clip(shape)
-            .hazeEffect(state = blur.state!!, style = style) { inputScale = HazeInputScale.Auto }
-            .glassFinish(p, shape)
+            .hazeEffect(state = blur.state!!, style = style) { inputScale = HazeInputScale.Fixed(0.5f) }
+            .glassFinish(brushes, shape)
     } else {
-        lifted.glassTint(p, shape, strong)
+        lifted.clip(shape).background(brushes.body, shape).glassFinish(brushes, shape)
     }
 }
 
-/** Pill-matched fallback tint (no live blur). Also usable outside composition. */
-fun Modifier.glassTint(palette: MindPalette, shape: Shape, strong: Boolean = false): Modifier {
-    val body = if (strong) {
+/** Gradient brushes for one palette + density, built once and reused across frames. */
+@Immutable
+private class GlassBrushes(palette: MindPalette, strong: Boolean) {
+    val body: Brush = if (strong) {
         Brush.verticalGradient(listOf(palette.GlassStrong, palette.GlassStrong))
     } else {
         Brush.verticalGradient(listOf(palette.GlassTop, palette.GlassBottom))
     }
-    return this.clip(shape).background(body, shape).glassFinish(palette, shape)
+    val sheen: Brush = Brush.verticalGradient(0f to palette.GlassSheen, 0.45f to Color.Transparent)
+    val rim: Brush = Brush.verticalGradient(listOf(palette.GlassRimTop, palette.GlassRimBottom))
+}
+
+/** Pill-matched glass tint for callers outside composition. */
+fun Modifier.glassTint(palette: MindPalette, shape: Shape, strong: Boolean = false): Modifier {
+    val brushes = GlassBrushes(palette, strong)
+    return this.clip(shape).background(brushes.body, shape).glassFinish(brushes, shape)
 }
 
 /** Sheen from the top plus a gradient rim: the "light on glass" layer shared by every surface. */
-private fun Modifier.glassFinish(palette: MindPalette, shape: Shape, rim: Dp = 1.dp): Modifier {
-    val sheen = Brush.verticalGradient(0f to palette.GlassSheen, 0.45f to Color.Transparent)
-    val edge = Brush.verticalGradient(listOf(palette.GlassRimTop, palette.GlassRimBottom))
-    return this.background(sheen, shape).border(rim, edge, shape)
-}
+private fun Modifier.glassFinish(brushes: GlassBrushes, shape: Shape, rim: Dp = 1.dp): Modifier =
+    this.background(brushes.sheen, shape).border(rim, brushes.rim, shape)
 
 /** Registers this node's content as a blur source at [layer] (no-op when blur is off). */
 @Composable
@@ -179,23 +191,6 @@ fun GlassBackground(modifier: Modifier = Modifier, content: @Composable BoxScope
                 },
         )
         content()
-    }
-}
-
-/**
- * Screen-transition depth blur: a screen that is entering or leaving is blurred, springing to
- * sharp once it settles. Blur is applied only while moving, so idle screens cost nothing.
- */
-@Composable
-fun AnimatedVisibilityScope.transitionBlur(maxRadius: Dp = 18.dp): Modifier {
-    if (!LocalGlassBlur.current.enabled) return Modifier
-    val maxPx = with(LocalDensity.current) { maxRadius.toPx() }
-    val radius = transition.animateFloat(transitionSpec = { MindMotion.standard() }, label = "screenBlur") {
-        if (it == EnterExitState.Visible) 0f else maxPx
-    }
-    return Modifier.graphicsLayer {
-        val r = radius.value
-        renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Decal) else null
     }
 }
 

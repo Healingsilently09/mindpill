@@ -9,6 +9,11 @@
     <color name="status_good">#FF7BC67E</color>
     <color name="status_caution">#FFF3B768</color>
     <color name="status_over">#FFE5675B</color>
+    <!-- Floating pill counter: crisp over any video. -->
+    <color name="pill_text_normal">#FFFFFFFF</color>
+    <color name="pill_text_caution">#FFFFC857</color>
+    <color name="pill_text_over">#FFFF5252</color>
+    <color name="pill_text_shadow">#CC000000</color>
     <color name="ic_launcher_background">#FF0E0D0B</color>
     <!-- Window background behind the first frame: day cream, night obsidian (values-night). -->
     <color name="app_background">#FFF5EFE6</color>

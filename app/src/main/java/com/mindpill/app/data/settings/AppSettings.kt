@@ -19,10 +19,11 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+/** Floating pill height (brain icon size). Compact so it never covers Reels/Shorts controls. */
 enum class PillSize(val label: String, val dp: Int) {
-    SMALL("Small", 40),
-    MEDIUM("Medium", 52),
-    LARGE("Large", 66),
+    SMALL("Small", 26),
+    MEDIUM("Medium", 34),
+    LARGE("Large", 44),
 }
 
 data class AppSettings(

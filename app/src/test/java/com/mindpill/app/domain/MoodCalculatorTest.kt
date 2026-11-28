@@ -33,4 +33,14 @@ class MoodCalculatorTest {
         assertEquals(0f, MoodCalculator.fraction(0, 0), 0f)
         assertEquals(BrainMood.DIZZY, MoodCalculator.moodFor(1, 0))
     }
+
+    @Test fun `pill counter stays neutral until 80 percent then warns and alarms`() {
+        assertEquals(PillAlert.NORMAL, MoodCalculator.pillAlert(0, 50))
+        assertEquals(PillAlert.NORMAL, MoodCalculator.pillAlert(39, 50))
+        assertEquals(PillAlert.CAUTION, MoodCalculator.pillAlert(40, 50))
+        assertEquals(PillAlert.CAUTION, MoodCalculator.pillAlert(49, 50))
+        assertEquals(PillAlert.OVER, MoodCalculator.pillAlert(50, 50))
+        assertEquals(PillAlert.OVER, MoodCalculator.pillAlert(90, 50))
+        assertEquals(PillAlert.OVER, MoodCalculator.pillAlert(1, 0))
+    }
 }

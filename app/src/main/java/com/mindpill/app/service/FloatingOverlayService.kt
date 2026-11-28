@@ -14,6 +14,8 @@ import android.os.IBinder
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -26,6 +28,7 @@ import com.mindpill.app.appContainer
 import com.mindpill.app.data.settings.AppSettings
 import com.mindpill.app.domain.BrainMood
 import com.mindpill.app.domain.MoodCalculator
+import com.mindpill.app.domain.PillAlert
 import com.mindpill.app.domain.Platform
 import com.mindpill.app.domain.UsageStatus
 import com.mindpill.app.util.Permissions
@@ -54,6 +57,8 @@ class FloatingOverlayService : Service() {
     private var brainView: ImageView? = null
     private var countView: TextView? = null
     private var shownSize: Int = -1
+    private var shownMood: BrainMood? = null
+    private var shownCount: Int = -1
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -147,36 +152,58 @@ class FloatingOverlayService : Service() {
             showPill(s.pillSize.dp)
         }
         val mood = MoodCalculator.moodFor(count, s.dailyLimit)
-        brainView?.setImageResource(brainRes(mood))
+        if (mood != shownMood) {
+            brainView?.setImageResource(brainRes(mood))
+            shownMood = mood
+        }
         countView?.apply {
             text = "$count/${s.dailyLimit}"
-            setTextColor(ContextCompat.getColor(context, statusColor(MoodCalculator.statusFor(mood))))
+            setTextColor(ContextCompat.getColor(context, pillTextColor(MoodCalculator.pillAlert(count, s.dailyLimit))))
+            if (shownCount in 0 until count) pulse(this)
         }
+        shownCount = count
+    }
+
+    /** Quick scale pulse on the counter when it goes up: hardware layer, no window re-layout. */
+    private fun pulse(view: TextView) {
+        view.animate().cancel()
+        view.animate()
+            .scaleX(1.28f).scaleY(1.28f)
+            .setDuration(90)
+            .setInterpolator(DecelerateInterpolator())
+            .withLayer()
+            .withEndAction {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(OvershootInterpolator(2f)).withLayer().start()
+            }
+            .start()
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun showPill(sizeDp: Int) {
         val density = resources.displayMetrics.density
         val sizePx = (sizeDp * density).toInt()
-        val pad = (sizePx * 0.14f).toInt()
+        val pad = (sizePx * 0.10f).toInt().coerceAtLeast(2)
         val window = GlassPillWindow(this, R.layout.overlay_pill)
         val root = window.content
-        root.setPadding(pad, pad / 2, pad * 2, pad / 2)
+        root.setPadding(pad, pad, (pad * 2.4f).toInt(), pad)
         val brain = root.findViewById<ImageView>(R.id.pill_brain).apply {
             layoutParams = layoutParams.apply { width = sizePx; height = sizePx }
         }
         val text = root.findViewById<TextView>(R.id.pill_count).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.36f)
-            setPadding(pad, 0, 0, 0)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.44f)
+            setPadding((pad * 1.2f).toInt(), 0, 0, 0)
         }
         root.setOnTouchListener(DragListener(window))
-        val startX = lastX ?: (resources.displayMetrics.widthPixels - sizePx * 3)
-        val startY = lastY ?: (resources.displayMetrics.heightPixels / 4)
+        // Default: tucked near the top-right edge, clear of Reels/Shorts controls.
+        val firstTime = lastX == null
+        val startX = lastX ?: (resources.displayMetrics.widthPixels - sizePx * 4)
+        val startY = lastY ?: (TOP_OFFSET_DP * density).toInt()
         if (window.show(startX, startY)) {
             glass = window
             brainView = brain
             countView = text
             shownSize = sizeDp
+            if (firstTime) root.post { window.snapToEdge(animate = false) { x, y -> lastX = x; lastY = y } }
         }
     }
 
@@ -190,6 +217,7 @@ class FloatingOverlayService : Service() {
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    window.cancelSnap()
                     startX = window.x; startY = window.y
                     touchX = e.rawX; touchY = e.rawY
                     moved = false
@@ -198,13 +226,11 @@ class FloatingOverlayService : Service() {
                     val dx = e.rawX - touchX
                     val dy = e.rawY - touchY
                     if (abs(dx) > TOUCH_SLOP || abs(dy) > TOUCH_SLOP) moved = true
-                    if (moved) {
-                        lastX = startX + dx.toInt()
-                        lastY = startY + dy.toInt()
-                        window.moveTo(lastX!!, lastY!!)
-                    }
+                    if (moved) window.moveTo(startX + dx.toInt(), startY + dy.toInt())
                 }
-                MotionEvent.ACTION_UP -> if (!moved) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (moved) {
+                    window.snapToEdge { x, y -> lastX = x; lastY = y }
+                } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                     v.performClick()
                     startActivity(
                         Intent(this@FloatingOverlayService, MainActivity::class.java)
@@ -217,14 +243,17 @@ class FloatingOverlayService : Service() {
     }
 
     private fun hidePill() {
-        glass?.dismiss()
+        glass?.dismissAnimated()
         glass = null
         brainView = null
         countView = null
         shownSize = -1
+        shownMood = null
+        shownCount = -1
     }
 
     override fun onDestroy() {
+        glass?.dismiss()
         hidePill()
         scope.cancel()
         super.onDestroy()
@@ -235,6 +264,7 @@ class FloatingOverlayService : Service() {
         private const val NOTIFICATION_ID = 42
         private const val ACTION_STOP = "com.mindpill.app.STOP_PILL"
         private const val TOUCH_SLOP = 12f
+        private const val TOP_OFFSET_DP = 44
         private var lastX: Int? = null
         private var lastY: Int? = null
 
@@ -243,6 +273,12 @@ class FloatingOverlayService : Service() {
             BrainMood.FOCUSED -> R.drawable.brain_focused
             BrainMood.WORRIED -> R.drawable.brain_worried
             BrainMood.DIZZY -> R.drawable.brain_dizzy
+        }
+
+        fun pillTextColor(alert: PillAlert): Int = when (alert) {
+            PillAlert.NORMAL -> R.color.pill_text_normal
+            PillAlert.CAUTION -> R.color.pill_text_caution
+            PillAlert.OVER -> R.color.pill_text_over
         }
 
         fun statusColor(status: UsageStatus): Int = when (status) {

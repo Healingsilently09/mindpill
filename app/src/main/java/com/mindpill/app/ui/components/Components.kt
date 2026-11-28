@@ -232,7 +232,7 @@ fun StreakBadge(days: Int, modifier: Modifier = Modifier) {
     Row(
         modifier
             .clip(RoundedCornerShape(50))
-            .background(Brush.horizontalGradient(listOf(p.AccentContainer, p.AccentContainer.copy(alpha = 0.55f))))
+            .background(remember(p.AccentContainer) { Brush.horizontalGradient(listOf(p.AccentContainer, p.AccentContainer.copy(alpha = 0.55f))) })
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
