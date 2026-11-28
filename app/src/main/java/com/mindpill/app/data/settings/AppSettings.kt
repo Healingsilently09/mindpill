@@ -27,6 +27,7 @@ enum class PillSize(val label: String, val dp: Int) {
     LARGE("Large", 44),
 }
 
+@androidx.compose.runtime.Immutable
 data class AppSettings(
     /** Daily Instagram Reels limit, counted and enforced on its own. */
     val instagramLimit: Int = 50,

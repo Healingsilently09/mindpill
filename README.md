@@ -60,10 +60,10 @@ The **Brain Mascot** changes mood with the share of your daily limit you've used
 Requirements: JDK 17 and the Android SDK (platform 35).
 
 ```bash
-./gradlew test assembleDebug
+./gradlew test assembleRelease
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. CI (`.github/workflows/build-apk.yml`) runs the same command on every push to `main`, checks the merged manifest for `INTERNET`, and uploads `app-debug.apk` as an artifact.
+The optimised APK (R8-shrunk, unused resources removed, baseline profile included, signed with the standard debug signing config) is written to `app/build/outputs/apk/release/app-release.apk`; `assembleDebug` still builds an unoptimised debug APK for development. CI (`.github/workflows/build-apk.yml`) runs `test assembleRelease` on every push to `main`, checks the merged manifest for `INTERNET`, uploads `app-release.apk` as an artifact and publishes it as **MindPill.apk** on the rolling `latest` release.
 
 ## Project layout
 

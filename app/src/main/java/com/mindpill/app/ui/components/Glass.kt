@@ -18,6 +18,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,16 +59,38 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.function.Consumer
 
 /**
- * Live blur for glass surfaces. [state] is shared by every blur source and effect in a window.
- * [enabled] follows the same device signal as the floating pill: Android 12+ with cross-window
- * blur available (off on low-RAM devices, in Battery Saver, or when the system disables it).
+ * Whether live blur may run at all. [enabled] follows the same device signal as the floating
+ * pill: Android 12+ with cross-window blur available (off on low-RAM devices, in Battery Saver,
+ * or when the system disables it).
  */
 @Immutable
-data class GlassBlur(val state: HazeState?, val enabled: Boolean) {
-    val active: Boolean get() = enabled && state != null
+data class GlassBlur(val enabled: Boolean)
+
+val LocalGlassBlur = staticCompositionLocalOf { GlassBlur(enabled = false) }
+
+/**
+ * The blur state of the screen this subtree belongs to. Every screen owns its own small
+ * [HazeState] (its list is the only content source), so effects never walk other tabs' layers,
+ * and screens that aren't composed cost nothing. Null outside a screen (dialogs, the ring screen).
+ */
+val LocalScreenHaze = compositionLocalOf<HazeState?> { null }
+
+/**
+ * True while a tab or page slide runs. Live blur steps aside for those ~250 ms (bars show their
+ * frosted tint), so a transition is a pure GPU translation with no re-blur on any frame.
+ */
+val LocalBlurPaused = compositionLocalOf { false }
+
+/**
+ * The shared, fixed backdrop is a blur source only for the screen currently on display: that
+ * screen registers its [HazeState] here and the backdrop attaches to it (one source, one owner).
+ */
+@Stable
+class BackdropHaze {
+    var state: HazeState? by mutableStateOf(null)
 }
 
-val LocalGlassBlur = staticCompositionLocalOf { GlassBlur(state = null, enabled = false) }
+val LocalBackdropHaze = staticCompositionLocalOf { BackdropHaze() }
 
 /**
  * Blur layers: the ambient backdrop sits below each screen's scrolling list; the floating chrome
@@ -172,19 +195,21 @@ fun Modifier.glass(
     live: Boolean = false,
 ): Modifier {
     val p = MindColors
-    val blur = LocalGlassBlur.current
     val brushes = GlassBrushes.of(p, strong, LocalGlassLevel.current)
-    val lifted = if (strong && elevation > 0.dp) {
-        this.shadow(elevation, shape, clip = false, ambientColor = p.Shadow, spotColor = p.Shadow)
-    } else {
+    val haze = if (live && LocalGlassBlur.current.enabled && !LocalBlurPaused.current) LocalScreenHaze.current else null
+    return if (haze != null) {
+        // Live: no outline shadow under a blurred, clipped surface (it costs an extra pass per
+        // frame while content scrolls beneath); depth comes from the sheen and rim instead.
         this
-    }
-    return if (live && blur.active) {
-        lifted
             .clip(shape)
-            .hazeEffect(state = blur.state!!, style = brushes.hazeStyle) { inputScale = HazeInputScale.Fixed(0.5f) }
+            .hazeEffect(state = haze, style = brushes.hazeStyle) { inputScale = HazeInputScale.Fixed(LIVE_INPUT_SCALE) }
             .glassFinish(brushes, shape)
     } else {
+        val lifted = if (strong && elevation > 0.dp) {
+            this.shadow(elevation, shape, clip = false, ambientColor = p.Shadow, spotColor = p.Shadow)
+        } else {
+            this
+        }
         lifted.clip(shape).background(brushes.body, shape).glassFinish(brushes, shape)
     }
 }
@@ -241,12 +266,13 @@ fun Modifier.glassTint(palette: MindPalette, shape: Shape, strong: Boolean = fal
 private fun Modifier.glassFinish(brushes: GlassBrushes, shape: Shape, rim: Dp = 1.dp): Modifier =
     this.background(brushes.sheen, shape).border(rim, brushes.rim, shape)
 
-/** Registers this node's content as a blur source at [layer] (no-op when blur is off). */
+/** Registers this node's content as a blur source of [state] at [layer] (no-op when null/off). */
 @Composable
-fun Modifier.glassSource(layer: Float): Modifier {
-    val blur = LocalGlassBlur.current
-    return if (blur.active) this.hazeSource(blur.state!!, zIndex = layer) else this
-}
+fun Modifier.glassSource(state: HazeState?, layer: Float): Modifier =
+    if (state != null && LocalGlassBlur.current.enabled) this.hazeSource(state, zIndex = layer) else this
+
+/** Live-blur input resolution: a third of the pixels, plenty for a soft frosted blur. */
+internal const val LIVE_INPUT_SCALE = 0.35f
 
 /**
  * App-wide backdrop: the base colour with four large, soft colour orbs (the bottom blur layer).
@@ -256,31 +282,38 @@ fun Modifier.glassSource(layer: Float): Modifier {
 fun GlassBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val p = MindColors
     Box(modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .glassSource(GlassLayer.BACKDROP)
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    fun orb(color: Color, x: Float, y: Float, r: Float) =
-                        Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = Offset(x, y), radius = r)
-                    // A soft mesh of four light pools, so translucent glass always has colour to show.
-                    val amber = orb(p.OrbAmber, w * 0.12f, h * 0.06f, w * 0.9f)
-                    val sky = orb(p.OrbSky, w * 0.95f, h * 0.12f, w * 0.7f)
-                    val rose = orb(p.OrbRose, w * 1.05f, h * 0.5f, w * 0.8f)
-                    val violet = orb(p.OrbViolet, w * 0.1f, h * 0.92f, w * 0.95f)
-                    onDrawBehind {
-                        drawRect(p.Background)
-                        drawRect(amber)
-                        drawRect(sky)
-                        drawRect(rose)
-                        drawRect(violet)
-                    }
-                },
-        )
+        BackdropLayer(p)
         content()
     }
+}
+
+/** The orbs themselves; only this node recomposes when the visible screen (blur owner) changes. */
+@Composable
+private fun BackdropLayer(p: MindPalette) {
+    val owner = LocalBackdropHaze.current.state
+    Box(
+        Modifier
+            .fillMaxSize()
+            .glassSource(owner, GlassLayer.BACKDROP)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                fun orb(color: Color, x: Float, y: Float, r: Float) =
+                    Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = Offset(x, y), radius = r)
+                // A soft mesh of four light pools, so translucent glass always has colour to show.
+                val amber = orb(p.OrbAmber, w * 0.12f, h * 0.06f, w * 0.9f)
+                val sky = orb(p.OrbSky, w * 0.95f, h * 0.12f, w * 0.7f)
+                val rose = orb(p.OrbRose, w * 1.05f, h * 0.5f, w * 0.8f)
+                val violet = orb(p.OrbViolet, w * 0.1f, h * 0.92f, w * 0.95f)
+                onDrawBehind {
+                    drawRect(p.Background)
+                    drawRect(amber)
+                    drawRect(sky)
+                    drawRect(rose)
+                    drawRect(violet)
+                }
+            },
+    )
 }
 
 /**
@@ -317,8 +350,7 @@ fun GlassDialogContent(content: @Composable () -> Unit) {
     // their content, so a size-changing entrance would make the window re-measure repeatedly.
     val appear = remember { Animatable(0f) }
     LaunchedEffect(Unit) { appear.animateTo(1f, MindMotion.bouncy(0.001f)) }
-    val outer = LocalGlassBlur.current
-    CompositionLocalProvider(LocalGlassBlur provides GlassBlur(state = null, enabled = outer.enabled)) {
+    CompositionLocalProvider(LocalScreenHaze provides null) {
         Box(
             Modifier.graphicsLayer {
                 val t = appear.value

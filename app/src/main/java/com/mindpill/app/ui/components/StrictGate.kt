@@ -32,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -139,11 +141,28 @@ fun BreathingGateDialog(title: String, seconds: Int, onUnlock: () -> Unit, onCan
                 Text(title, style = MaterialTheme.typography.titleLarge, color = MindColors.TextPrimary, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(20.dp))
                 Box(Modifier.size(180.dp), contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(180.dp)) {
-                        val r = size.minDimension / 2 * breath
-                        drawCircle(Brush.radialGradient(listOf(gold.copy(alpha = 0.35f), Color.Transparent), radius = r), radius = r)
-                        drawCircle(gold.copy(alpha = 0.7f), radius = r, style = Stroke(2.dp.toPx()))
-                    }
+                    // The halo is built once and breathes by scaling its layer; the ring redraws with
+                    // a cached stroke. Nothing is allocated per frame.
+                    Spacer(
+                        Modifier
+                            .size(180.dp)
+                            .graphicsLayer {
+                                scaleX = breath
+                                scaleY = breath
+                            }
+                            .drawWithCache {
+                                val r = size.minDimension / 2
+                                val halo = Brush.radialGradient(listOf(gold.copy(alpha = 0.35f), Color.Transparent), radius = r)
+                                onDrawBehind { drawCircle(halo, radius = r) }
+                            },
+                    )
+                    Spacer(
+                        Modifier.size(180.dp).drawWithCache {
+                            val ring = Stroke(2.dp.toPx())
+                            val ringColor = gold.copy(alpha = 0.7f)
+                            onDrawBehind { drawCircle(ringColor, radius = size.minDimension / 2 * breath, style = ring) }
+                        },
+                    )
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             if (remaining > 0) "${remaining}s" else "✓",

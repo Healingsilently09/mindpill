@@ -50,6 +50,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -121,12 +122,13 @@ fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.d
     val live = animate && LocalPageVisible.current
     val motion = if (live) rememberIdleMotion(mood) else null
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(size)) {
-            drawCircle(
-                brush = Brush.radialGradient(listOf(glow.copy(alpha = 0.24f), Color.Transparent)),
-                radius = this.size.minDimension / 2,
-            )
-        }
+        Spacer(
+            Modifier.size(size).drawWithCache {
+                val halo = Brush.radialGradient(listOf(glow.copy(alpha = 0.24f), Color.Transparent))
+                val radius = this.size.minDimension / 2
+                onDrawBehind { drawCircle(brush = halo, radius = radius) }
+            },
+        )
         AnimatedContent(
             targetState = mood,
             transitionSpec = {
@@ -191,24 +193,23 @@ fun ProgressRing(
     val gold = MindColors.Gold
     val animated = animateFloatAsState(fraction.coerceIn(0f, 1f), MindMotion.calm(0.001f), label = "ring")
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(size)) {
-            val strokePx = stroke.toPx()
-            val inset = strokePx / 2
-            val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
-            drawArc(track, -90f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
-            val sweep = animated.value.coerceIn(0f, 1f)
-            if (sweep > 0f) {
-                drawArc(
-                    brush = Brush.sweepGradient(listOf(gold, color, color, gold)),
-                    startAngle = -90f,
-                    sweepAngle = 360f * sweep,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(strokePx, cap = StrokeCap.Round),
-                )
-            }
-        }
+        // Brush, stroke and geometry are built once per size/colour change; while the ring springs
+        // only the sweep angle changes, read in the draw phase (no allocation, no recomposition).
+        Spacer(
+            Modifier.size(size).drawWithCache {
+                val strokePx = stroke.toPx()
+                val inset = strokePx / 2
+                val topLeft = Offset(inset, inset)
+                val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
+                val style = Stroke(strokePx, cap = StrokeCap.Round)
+                val brush = Brush.sweepGradient(listOf(gold, color, color, gold))
+                onDrawBehind {
+                    drawArc(track, -90f, 360f, false, topLeft, arcSize, style = style)
+                    val sweep = animated.value.coerceIn(0f, 1f)
+                    if (sweep > 0f) drawArc(brush, -90f, 360f * sweep, false, topLeft, arcSize, style = style)
+                }
+            },
+        )
         content()
     }
 }
@@ -357,9 +358,13 @@ fun DayCircle(letter: String, fill: Color?, border: Color, textColor: Color, mod
             .background(fill ?: Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(36.dp)) {
-            drawCircle(border, radius = size.minDimension / 2 - 1.5.dp.toPx(), style = Stroke(1.5.dp.toPx()))
-        }
+        Spacer(
+            Modifier.size(36.dp).drawWithCache {
+                val ring = Stroke(1.5.dp.toPx())
+                val radius = size.minDimension / 2 - 1.5.dp.toPx()
+                onDrawBehind { drawCircle(border, radius = radius, style = ring) }
+            },
+        )
         Text(letter, style = MaterialTheme.typography.labelLarge, color = textColor, fontWeight = FontWeight.Bold)
     }
 }

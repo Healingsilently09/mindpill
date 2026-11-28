@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.compose.compiler.gradle.ComposeFeatureFlag
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -33,8 +35,12 @@ android {
 
     buildTypes {
         release {
+            // The APK CI publishes: R8-optimised (shrunk, inlined, devirtualised) with unused
+            // resources removed, and signed with the standard debug signing config so it keeps
+            // installing over earlier builds signed the same way.
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -66,12 +72,22 @@ android {
     }
 }
 
+composeCompiler {
+    // Strong skipping is on by default (Kotlin 2.0.20+); add fewer groups in non-skippable code.
+    // The stability file marks immutable java.time and domain types stable.
+    featureFlags.add(ComposeFeatureFlag.OptimizeNonSkippingGroups)
+    stabilityConfigurationFile.set(rootProject.layout.projectDirectory.file("compose_stability.conf"))
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
+    // Installs the baseline profile (ours + the ones Compose ships) on sideloaded installs, so hot
+    // UI code is AOT-compiled from the first launch instead of interpreted.
+    implementation(libs.androidx.profileinstaller)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

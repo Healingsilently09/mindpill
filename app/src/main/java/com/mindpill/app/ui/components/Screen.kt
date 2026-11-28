@@ -39,6 +39,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -59,6 +61,7 @@ import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.ui.theme.MindPalette
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInputScale
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -94,10 +97,19 @@ fun MindScreen(
     val top = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
         .asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + LocalBottomChrome.current
+    // This screen's own blur state: its list is the only content source, and only while the screen
+    // is actually on display (hidden or covered screens feed no blur at all).
+    val haze = LocalScreenHaze.current ?: remember { HazeState() }
+    val visible = LocalPageVisible.current
+    val backdrop = LocalBackdropHaze.current
+    DisposableEffect(haze, visible, backdrop) {
+        if (visible) backdrop.state = haze
+        onDispose { if (backdrop.state === haze) backdrop.state = null }
+    }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
         LazyColumn(
             state = state,
-            modifier = Modifier.fillMaxSize().glassSource(GlassLayer.CONTENT),
+            modifier = Modifier.fillMaxSize().glassSource(haze.takeIf { visible }, GlassLayer.CONTENT),
             contentPadding = PaddingValues(
                 start = horizontalPadding,
                 end = horizontalPadding,
@@ -112,7 +124,9 @@ fun MindScreen(
             derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0 }
         }
         val edge by animateFloatAsState(if (scrolled) 1f else 0f, MindMotion.quick(0.01f), label = "edge")
-        GlassTopBar(title, subtitle, onBack, onSettings, Modifier.align(Alignment.TopCenter), edgeAlpha = { edge })
+        CompositionLocalProvider(LocalScreenHaze provides haze) {
+            GlassTopBar(title, subtitle, onBack, onSettings, Modifier.align(Alignment.TopCenter), edgeAlpha = { edge })
+        }
     }
 }
 
@@ -131,9 +145,10 @@ fun GlassTopBar(
     edgeAlpha: () -> Float = { 1f },
 ) {
     val p = MindColors
-    Box(modifier.fillMaxWidth()) {
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = edgeAlpha() }.scrollEdgeGlass(p))
-        Column {
+    val edge = EdgeStyle.of(p, LocalGlassLevel.current)
+    Column(modifier.fillMaxWidth()) {
+        Box {
+            Box(Modifier.matchParentSize().graphicsLayer { alpha = edgeAlpha() }.scrollEdgeGlass(edge))
             Row(
                 Modifier
                     .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
@@ -171,8 +186,15 @@ fun GlassTopBar(
                     GlassIconButton(Icons.Rounded.Settings, "Settings", onSettings, tint = p.Accent)
                 }
             }
-            Spacer(Modifier.height(TopBarFeather))
         }
+        // Soft scroll edge: a plain gradient scrim instead of a masked blur (no extra offscreen pass).
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(TopBarFeather)
+                .graphicsLayer { alpha = edgeAlpha() }
+                .background(edge.feather),
+        )
     }
 }
 
@@ -196,16 +218,15 @@ fun GlassIconButton(icon: ImageVector, description: String, onClick: () -> Unit,
     }
 }
 
-/** Live blur of what scrolls under the bar, fading out at the bottom (scroll-edge effect). */
+/**
+ * Live blur of what scrolls under the bar: unmasked, a third of the input pixels. Falls back to
+ * a frosted tint when blur is unavailable or paused for a slide.
+ */
 @Composable
-private fun Modifier.scrollEdgeGlass(p: MindPalette): Modifier {
-    val blur = LocalGlassBlur.current
-    val edge = EdgeStyle.of(p, LocalGlassLevel.current)
-    return if (blur.active) {
-        this.hazeEffect(state = blur.state!!, style = edge.style) {
-            inputScale = HazeInputScale.Fixed(0.4f)
-            mask = edge.mask
-        }
+private fun Modifier.scrollEdgeGlass(edge: EdgeStyle): Modifier {
+    val haze = LocalScreenHaze.current
+    return if (haze != null && LocalGlassBlur.current.enabled && !LocalBlurPaused.current) {
+        this.hazeEffect(state = haze, style = edge.style) { inputScale = HazeInputScale.Fixed(LIVE_INPUT_SCALE) }
     } else {
         this.background(edge.fallback)
     }
@@ -218,10 +239,14 @@ private class EdgeStyle(p: MindPalette, level: Float) {
         blurRadius = 24.dp * GlassTuning.blurScale(level),
         noiseFactor = 0f,
     )
-    val mask: Brush = Brush.verticalGradient(0f to Color.Black, 0.72f to Color.Black, 1f to Color.Transparent)
+    /** Bar body without live blur (older devices, or mid-slide). */
     val fallback: Brush = Brush.verticalGradient(
         0f to p.Background.copy(alpha = 0.94f),
-        0.7f to p.Background.copy(alpha = 0.82f),
+        1f to p.Background.copy(alpha = 0.86f),
+    )
+    /** Fades the bar into the content below it. */
+    val feather: Brush = Brush.verticalGradient(
+        0f to p.Background.copy(alpha = 0.55f),
         1f to p.Background.copy(alpha = 0f),
     )
 

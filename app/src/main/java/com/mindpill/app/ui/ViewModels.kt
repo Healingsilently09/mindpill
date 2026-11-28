@@ -1,6 +1,7 @@
 package com.mindpill.app.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -81,6 +82,7 @@ private fun LocalDate.coerceAtMost(other: LocalDate) = if (isAfter(other)) other
 // ---- Today --------------------------------------------------------------------------------
 
 /** One short-video feed today: its own count, its own limit and its own lock decision. */
+@Immutable
 data class FeedToday(
     val platform: Platform,
     val count: Int = 0,
@@ -91,6 +93,7 @@ data class FeedToday(
     val left: Int get() = MoodCalculator.remaining(count, limit)
 }
 
+@Immutable
 data class TodayState(
     val loaded: Boolean = false,
     val today: LocalDate = LocalDate.now(),
@@ -109,6 +112,7 @@ data class TodayState(
 }
 
 /** Today's deep-dive (long-form video) time against its separate limit. */
+@Immutable
 data class LongVideoToday(val watchedMs: Long = 0, val limitEnabled: Boolean = false, val limitMinutes: Int = 60)
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -152,6 +156,7 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
 
 // ---- Blocks -------------------------------------------------------------------------------
 
+@Immutable
 data class BlocksState(
     val settings: AppSettings = AppSettings(),
     val schedules: List<Schedule> = emptyList(),
@@ -194,8 +199,10 @@ class BlocksViewModel(private val c: AppContainer) : ViewModel() {
 
 // ---- Battle -------------------------------------------------------------------------------
 
+@Immutable
 data class ActiveChallenge(val run: ChallengeRun, val challenge: Challenge, val progress: ChallengeProgress)
 
+@Immutable
 data class BattleState(
     val streak: Int = 0,
     val bestStreak: Int = 0,
@@ -266,6 +273,7 @@ class BattleViewModel(private val c: AppContainer) : ViewModel() {
 
 enum class ProgressMode { DAILY, WEEKLY }
 
+@Immutable
 data class ProgressState(
     val mode: ProgressMode = ProgressMode.DAILY,
     val anchor: LocalDate = LocalDate.now(),

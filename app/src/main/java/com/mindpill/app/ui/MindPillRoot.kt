@@ -49,6 +49,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -81,6 +82,10 @@ import com.mindpill.app.ui.components.GlassBackground
 import com.mindpill.app.ui.components.GlassBlur
 import com.mindpill.app.ui.components.LocalBottomChrome
 import com.mindpill.app.ui.components.LocalGlassBlur
+import com.mindpill.app.ui.components.BackdropHaze
+import com.mindpill.app.ui.components.LocalBackdropHaze
+import com.mindpill.app.ui.components.LocalBlurPaused
+import com.mindpill.app.ui.components.LocalScreenHaze
 import com.mindpill.app.ui.components.LocalGlassLevel
 import com.mindpill.app.ui.components.GlassTuning
 import com.mindpill.app.data.settings.AppSettings
@@ -124,7 +129,7 @@ fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
     val dark = settings?.themeMode?.isDark(systemDark) ?: systemDark
 
     val blurAvailable = rememberBlurAvailable()
-    val hazeState = remember { HazeState() }
+    val backdropHaze = remember { BackdropHaze() }
 
     SystemBarsFor(dark)
     MindPillTheme(dark = dark) {
@@ -133,7 +138,11 @@ fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
       val savedGlass = settings?.glassTranslucency ?: AppSettings.DEFAULT_GLASS
       LaunchedEffect(savedGlass) { GlassTuning.onSaved(savedGlass) }
       val glassLevel = livePreview ?: GlassTuning.quantize(savedGlass)
-      CompositionLocalProvider(LocalGlassBlur provides GlassBlur(hazeState, blurAvailable), LocalGlassLevel provides glassLevel) {
+      CompositionLocalProvider(
+          LocalGlassBlur provides GlassBlur(blurAvailable),
+          LocalBackdropHaze provides backdropHaze,
+          LocalGlassLevel provides glassLevel,
+      ) {
         GlassBackground {
             val loaded = settings ?: return@GlassBackground
             val firstRun = remember { !loaded.onboardingDone }
@@ -166,9 +175,9 @@ private fun stackSaver() = listSaver<SnapshotStateList<Screen>, String>(
 )
 
 /**
- * Navigation without fades: the five tabs stay composed side by side (kept warm, so switching never
- * builds a screen), and pushed pages slide in over them edge to edge. Pages
- * are transparent over the shared backdrop, so nothing ever dims or flashes the background.
+ * Navigation without fades: only the tab on screen is composed (its state is saved while away),
+ * and pushed pages slide in over the tabs edge to edge. Pages are transparent over the shared
+ * backdrop, so nothing ever dims or flashes the background.
  */
 @Composable
 private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequest: Int) {
@@ -204,6 +213,8 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
     // 0 = tabs on screen, 1 = tabs slid fully off to the left under a pushed page.
     val covered by transition.animateFloat({ MindMotion.screen(0.001f) }, label = "covered") { if (it.isEmpty()) 0f else 1f }
 
+    // Live blur pauses while a page slides in or out: the slide is pure GPU translation.
+    CompositionLocalProvider(LocalBlurPaused provides transition.isRunning) {
     Box(Modifier.fillMaxSize()) {
         if (tabsReady) {
             MainTabs(
@@ -253,6 +264,8 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
         }
     }
 
+    }
+
     // Back: pop a pushed page; never pop the first-run wizard off an empty app.
     BackHandler(enabled = stack.isNotEmpty() && (tabsReady || stack.size > 1)) { pop() }
 }
@@ -281,10 +294,9 @@ private fun PushedScreen(
 }
 
 /**
- * The five tabs, all kept composed and laid out (pre-warmed), so switching never builds a screen.
- * A switch is one directional slide between the two pages involved, even for distant tabs; the
- * slide is read in the graphics layer only, so the pages themselves don't recompose. Hidden pages
- * are moved off screen and not drawn.
+ * The selected tab and the slide between tabs. A switch is one directional slide between the two
+ * pages involved, even for distant tabs; the slide is read in the graphics layer only, so the
+ * pages themselves don't recompose while it runs.
  */
 @Stable
 private class TabsState(initial: Int) {
@@ -327,50 +339,56 @@ private fun MainTabs(
 ) {
     val scope = rememberCoroutineScope()
     val select: (Tab) -> Unit = { tab -> scope.launch { tabs.select(tab.ordinal) } }
+    // Only the tab on screen is composed (plus the outgoing one while it slides away). Each tab's
+    // state (scroll position, sections) lives in the saveable holder, and view models are kept,
+    // so coming back is instant without hidden tabs costing any layout, draw or blur work.
+    val saved = rememberSaveableStateHolder()
+    // One small blur state per tab: a tab's list feeds only its own top bar and the tab bar.
+    val tabHaze = remember { Tab.entries.associateWith { HazeState() } }
+    val sliding = tabs.progress.isRunning
     // Pages run edge to edge and scroll under the floating tab bar, which live-blurs them.
     Box(modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalBottomChrome provides NavBarSpace) {
+        CompositionLocalProvider(
+            LocalBottomChrome provides NavBarSpace,
+            LocalBlurPaused provides (LocalBlurPaused.current || sliding),
+        ) {
             Tab.entries.forEach { tab ->
                 val index = tab.ordinal
                 val shown = index == tabs.current
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val p = tabs.progress.value
-                            val dir = if (tabs.current >= tabs.previous) 1f else -1f
-                            when {
-                                index == tabs.current -> {
-                                    translationX = dir * (1f - p) * size.width
-                                    alpha = 1f
-                                }
-                                index == tabs.previous && p < 1f -> {
-                                    translationX = -dir * p * size.width
-                                    alpha = 1f
-                                }
-                                else -> {
-                                    // Parked off screen: not drawn and never hit by touches.
-                                    translationX = 2f * size.width
-                                    alpha = 0f
+                if (!shown && !(sliding && index == tabs.previous)) return@forEach
+                key(tab) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val p = tabs.progress.value
+                                val dir = if (tabs.current >= tabs.previous) 1f else -1f
+                                translationX = if (index == tabs.current) dir * (1f - p) * size.width else -dir * p * size.width
+                            }
+                            .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
+                    ) {
+                        saved.SaveableStateProvider(tab.name) {
+                            CompositionLocalProvider(
+                                LocalPageVisible provides (visible && shown),
+                                LocalScreenHaze provides tabHaze.getValue(tab),
+                            ) {
+                                when (tab) {
+                                    Tab.TODAY -> TodayScreen(onSettings = onSettings, onSetup = onSetup, onOpenCalm = onOpenCalm)
+                                    Tab.BLOCKS -> BlocksScreen(onSettings = onSettings)
+                                    Tab.BATTLE -> BattleScreen(onSettings = onSettings)
+                                    Tab.PROGRESS -> ProgressScreen(onSettings = onSettings)
+                                    Tab.CLOCK -> ClockScreen(onSettings = onSettings, onAlarmSettings = onAlarmSettings)
+                                    Tab.CALM -> CalmScreen(onSettings = onSettings)
                                 }
                             }
-                        }
-                        .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
-                ) {
-                    CompositionLocalProvider(LocalPageVisible provides (visible && shown)) {
-                        when (tab) {
-                            Tab.TODAY -> TodayScreen(onSettings = onSettings, onSetup = onSetup, onOpenCalm = onOpenCalm)
-                            Tab.BLOCKS -> BlocksScreen(onSettings = onSettings)
-                            Tab.BATTLE -> BattleScreen(onSettings = onSettings)
-                            Tab.PROGRESS -> ProgressScreen(onSettings = onSettings)
-                            Tab.CLOCK -> ClockScreen(onSettings = onSettings, onAlarmSettings = onAlarmSettings)
-                            Tab.CALM -> CalmScreen(onSettings = onSettings)
                         }
                     }
                 }
             }
+            CompositionLocalProvider(LocalScreenHaze provides tabHaze.getValue(Tab.entries[tabs.current])) {
+                GlassNavBar(tabs.current, select, Modifier.align(Alignment.BottomCenter))
+            }
         }
-        GlassNavBar(tabs.current, select, Modifier.align(Alignment.BottomCenter))
     }
     // Back from another tab returns to Today first, as before (only while no page covers the tabs).
     BackHandler(enabled = visible && tabs.current != Tab.TODAY.ordinal) { select(Tab.TODAY) }

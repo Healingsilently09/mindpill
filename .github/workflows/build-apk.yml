@@ -38,23 +38,25 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Unit tests and debug build
-        run: ./gradlew test assembleDebug --stacktrace
+      # The shipped APK is the release build: R8-optimised and resource-shrunk, with a baseline
+      # profile, signed with the standard debug signing config (see app/build.gradle.kts).
+      - name: Unit tests and optimised release build
+        run: ./gradlew test assembleRelease --stacktrace
 
       - name: Verify no INTERNET permission
         run: |
-          MANIFEST=app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml
-          if [ ! -f "$MANIFEST" ]; then MANIFEST=$(find app/build/intermediates -path '*merged_manifest*debug*' -name AndroidManifest.xml | head -1); fi
+          MANIFEST=$(find app/build/intermediates -path '*merged_manifest*release*' -name AndroidManifest.xml | head -1)
+          if [ -z "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then echo "Merged release manifest not found" && exit 1; fi
           echo "Checking $MANIFEST"
           if grep -q 'android.permission.INTERNET' "$MANIFEST"; then
             echo "INTERNET permission found in merged manifest" && exit 1
           fi
 
-      - name: Upload debug APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: app-release
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Upload test reports
@@ -73,22 +75,24 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/debug/app-debug.apk MindPill-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk MindPill.apk
 
           # Point the rolling tag at the commit that was just built.
           git push --force origin "${SHA}:refs/tags/latest"
 
-          TITLE="MindPill debug build (latest)"
-          NOTES="Automated debug build of ${SHA:0:7} from \`main\`.
+          TITLE="MindPill (latest)"
+          NOTES="Automated optimised build of ${SHA:0:7} from \`main\` (R8-shrunk, with a baseline profile).
 
-          Download **MindPill-debug.apk** below and install it on your Android phone (allow installs from unknown sources).
-          This is a debug-signed build that is replaced on every push to main.
+          Download **MindPill.apk** below and install it on your Android phone (allow installs from unknown sources).
+          It is signed with the standard debug signing config and replaced on every push to main.
 
           Build log: ${RUN_URL}"
 
           if gh release view latest >/dev/null 2>&1; then
             gh release edit latest --title "$TITLE" --notes "$NOTES" --latest
-            gh release upload latest MindPill-debug.apk --clobber
+            gh release upload latest MindPill.apk --clobber
+            # The old unoptimised debug asset would otherwise linger next to the new APK.
+            gh release delete-asset latest MindPill-debug.apk --yes 2>/dev/null || true
           else
-            gh release create latest MindPill-debug.apk --verify-tag --title "$TITLE" --notes "$NOTES" --latest
+            gh release create latest MindPill.apk --verify-tag --title "$TITLE" --notes "$NOTES" --latest
           fi

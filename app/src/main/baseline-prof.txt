@@ -1,0 +1,15 @@
+# Baseline profile for MindPill (human-readable ART profile rules, expanded against the dex at
+# build time). Startup, navigation, every screen, the glass material and the theme are compiled
+# ahead of time on install; Compose's own libraries contribute their bundled profiles too.
+HSPLcom/mindpill/app/MainActivity;->**(**)**
+HSPLcom/mindpill/app/MindPillApp;->**(**)**
+HSPLcom/mindpill/app/AppContainer;->**(**)**
+HSPLcom/mindpill/app/ui/**;->**(**)**
+HSPLcom/mindpill/app/domain/**;->**(**)**
+HSPLcom/mindpill/app/data/**;->**(**)**
+HSPLcom/mindpill/app/util/**;->**(**)**
+Lcom/mindpill/app/MainActivity;
+Lcom/mindpill/app/MindPillApp;
+Lcom/mindpill/app/ui/**;
+Lcom/mindpill/app/domain/**;
+Lcom/mindpill/app/data/**;

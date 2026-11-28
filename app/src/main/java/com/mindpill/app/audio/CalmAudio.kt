@@ -47,6 +47,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** The 2-layer mix: one tone + one nature sound, each with its own volume. */
+@androidx.compose.runtime.Immutable
 data class CalmState(
     val tone: Soundscape? = null,
     val nature: Soundscape? = null,

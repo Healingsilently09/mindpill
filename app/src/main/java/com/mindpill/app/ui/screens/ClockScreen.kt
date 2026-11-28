@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -314,13 +315,19 @@ private fun TimerCard(t: HabitTimer, now: Long) {
     MindCard(contentPadding = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(64.dp)) {
-                    val stroke = 6.dp.toPx()
-                    val inset = stroke / 2
-                    val arcSize = Size(size.width - stroke, size.height - stroke)
-                    drawArc(track, -90f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
-                    drawArc(arc, -90f, 360f * progress, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-                }
+                Spacer(
+                    Modifier.size(64.dp).drawWithCache {
+                        val stroke = 6.dp.toPx()
+                        val topLeft = Offset(stroke / 2, stroke / 2)
+                        val arcSize = Size(size.width - stroke, size.height - stroke)
+                        val trackStyle = Stroke(stroke)
+                        val arcStyle = Stroke(stroke, cap = StrokeCap.Round)
+                        onDrawBehind {
+                            drawArc(track, -90f, 360f, false, topLeft, arcSize, style = trackStyle)
+                            drawArc(arc, -90f, 360f * progress, false, topLeft, arcSize, style = arcStyle)
+                        }
+                    },
+                )
                 Text(t.emoji, style = MaterialTheme.typography.titleLarge)
             }
             Spacer(Modifier.width(14.dp))
