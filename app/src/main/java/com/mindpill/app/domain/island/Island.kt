@@ -52,3 +52,35 @@ object IslandPolicy {
     fun needsTicks(model: IslandModel?): Boolean =
         (model?.primary as? IslandActivity.Timer)?.timer?.status == TimerStatus.RUNNING
 }
+
+/** A screen rectangle in pixels (plain ints, so placement is testable without Android). */
+data class ScreenBox(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    fun overlapsX(l: Int, r: Int) = left < r && l < right
+    fun overlapsY(t: Int, b: Int) = top < b && t < bottom
+}
+
+/**
+ * Where the overlay capsule goes so it never covers anything: below the status bar *and* any
+ * top display cutout (punch-hole or notch, whichever reaches lower on this phone), centred, and
+ * pushed below the Reels/Shorts Brain Pill if the pill sits where the capsule would be.
+ */
+object IslandPlacement {
+    fun top(
+        screenWidth: Int,
+        statusBarBottom: Int,
+        topCutouts: List<ScreenBox>,
+        islandWidth: Int,
+        islandHeight: Int,
+        gap: Int,
+        pill: ScreenBox?,
+    ): Int {
+        val cutoutBottom = topCutouts.maxOfOrNull { it.bottom } ?: 0
+        var y = maxOf(statusBarBottom, cutoutBottom) + gap
+        val left = (screenWidth - islandWidth) / 2
+        val right = left + islandWidth
+        if (pill != null && pill.overlapsX(left - gap, right + gap) && pill.overlapsY(y - gap, y + islandHeight + gap)) {
+            y = pill.bottom + gap
+        }
+        return y
+    }
+}

@@ -63,9 +63,8 @@ class MindPillAccessibilityService : AccessibilityService() {
     private val shieldDispatcher = Dispatchers.Default.limitedParallelism(1)
     private var shieldJob: Job? = null
 
-    /** Reel fingerprints are read in order on one background thread (node IPC), then counted on main. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val trackDispatcher = Dispatchers.Default.limitedParallelism(1)
+    /** The social app last in the foreground, so leaving it can clear its swipe memory. */
+    private var foregroundSocial: Platform? = null
 
     private lateinit var container: AppContainer
     private lateinit var overlay: BlockOverlayController
@@ -157,16 +156,27 @@ class MindPillAccessibilityService : AccessibilityService() {
         val type = event.eventType
 
         val platform = Platform.fromPackage(pkg)
+        if (platform != null && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // Switched straight from one social app to the other: the first one was left.
+            foregroundSocial?.takeIf { it != platform }?.let(swipeCounter::onAppExit)
+            foregroundSocial = platform
+        }
         if (platform != null) {
             handleSocialEvent(event, platform)
             if (settings.shieldEnabled) maybeScanShield(event, pkg, type) // in-app browsers inside IG/YT
             return
         }
 
-        // Untracked app. The only thing worth doing cheaply: notice we left a feed.
+        // Untracked app. The only thing worth doing cheaply: notice we left a feed, and the app.
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isTransientPackage(pkg)) {
             setSurface(null)
             setLongVideo(false)
+            // Home or another app: the next visit is a new session (feeds reload and re-index).
+            // System sheets on top of the app (share chooser, permission prompts) are not an exit.
+            if (pkg !in SYSTEM_SHEETS) {
+                foregroundSocial?.let(swipeCounter::onAppExit)
+                foregroundSocial = null
+            }
         }
         if (settings.shieldEnabled) maybeScanShield(event, pkg, type)
     }
@@ -197,17 +207,14 @@ class MindPillAccessibilityService : AccessibilityService() {
                     if (swipeCounter.onScroll(platform, from, to, now)) onReelCounted(platform, now)
                     return
                 }
-                // Settled on a reel: read who/what it is off the main thread, then count in order.
-                scope.launch(trackDispatcher) {
-                    val fingerprint = try {
-                        ReelFingerprint.of(visibleCardTexts(source))
-                    } finally {
-                        source.recycleCompat()
-                    }
-                    withContext(Dispatchers.Main.immediate) {
-                        if (swipeCounter.onScroll(platform, from, to, now, fingerprint)) onReelCounted(platform, now)
-                    }
+                // Settled on a reel: read who/what it is right now, while the node still describes
+                // this card (read later, a recycled view can already show the next one), then count.
+                val fingerprint = try {
+                    ReelFingerprint.of(visibleCardTexts(source))
+                } finally {
+                    source.recycleCompat()
                 }
+                if (swipeCounter.onScroll(platform, from, to, now, fingerprint)) onReelCounted(platform, now)
             }
             // Content changes are noisy; they only schedule one throttled surface check.
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -251,7 +258,7 @@ class MindPillAccessibilityService : AccessibilityService() {
 
     /**
      * Texts of the reel card currently on screen (creator, caption, audio), from the pager's most
-     * visible child. Bounded and background-thread only; every node obtained here is recycled.
+     * visible child. Bounded (a few dozen nodes, once per settled swipe); every node is recycled.
      */
     private fun visibleCardTexts(pager: AccessibilityNodeInfo): List<String> {
         val bounds = Rect()
@@ -553,6 +560,12 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val BLOCK_QUIET_MS = 2_500L
         const val MAX_NODES = 400
         const val MAX_CARD_NODES = 40
+        /** Windows that open over an app without leaving it. */
+        val SYSTEM_SHEETS = setOf(
+            "android", "com.android.intentresolver", "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller", "com.google.android.gms", "com.android.chooser",
+            "com.samsung.android.app.sharelive", "com.miui.securitycenter",
+        )
         /** UI labels that appear on every reel, so they can't identify one. */
         val GENERIC_LABELS = setOf(
             "follow", "following", "subscribe", "subscribed", "like", "dislike", "share", "comment",

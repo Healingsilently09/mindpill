@@ -12,6 +12,7 @@ coroutines = "1.9.0"
 junit = "4.13.2"
 haze = "1.2.2"
 profileinstaller = "1.4.1"
+media = "1.7.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -35,6 +36,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
+androidx-media = { group = "androidx.media", name = "media", version.ref = "media" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 
 [plugins]

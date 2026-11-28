@@ -28,7 +28,13 @@ import com.mindpill.app.domain.audio.SleepTimer
 import com.mindpill.app.domain.audio.SoundLayer
 import com.mindpill.app.domain.audio.SoundSynth
 import com.mindpill.app.domain.audio.Soundscape
-import com.mindpill.app.util.LiveUpdates
+import com.mindpill.app.data.settings.IslandMode
+import com.mindpill.app.service.DynamicIsland
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import androidx.media.app.NotificationCompat.MediaStyle
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -320,6 +326,7 @@ class CalmAudioService : Service() {
     private var natureSound: Soundscape? = null
     private var focusRequest: AudioFocusRequest? = null
     private var sleepJob: Job? = null
+    private var session: MediaSessionCompat? = null
     private var sleepScheduledFor: Long? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -335,6 +342,16 @@ class CalmAudioService : Service() {
             return
         }
         scope.launch { CalmAudio.state.collectLatest { apply(it) } }
+        // Switching island mode while playing swaps the media session / notification style live.
+        scope.launch {
+            DynamicIsland.mode.drop(1).collect {
+                val s = CalmAudio.state.value
+                if (s.playing) {
+                    syncSession(s)
+                    runCatching { NotificationManagerCompat.from(this@CalmAudioService).notify(NOTIFICATION_ID, build(s)) }
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -367,6 +384,7 @@ class CalmAudioService : Service() {
             naturePlayer?.setVolume(s.natureVolume)
         }
         scheduleSleep(s.sleepEndsAt)
+        syncSession(s)
         runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, build(s)) }
     }
 
@@ -435,16 +453,58 @@ class CalmAudioService : Service() {
         natureSound = null
         focusRequest?.let { getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
         focusRequest = null
+        releaseSession()
         tones.clear()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        releaseSession()
         listOfNotNull(tonePlayer, naturePlayer).forEach { runCatching { it.release() } }
         focusRequest?.let { getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
         scope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * A media session exists only in Native island mode and only while playing: title, state and
+     * Play/Pause/Stop for the lock screen, the system media player and OEM islands.
+     */
+    private fun syncSession(s: CalmState) {
+        if (DynamicIsland.mode.value != IslandMode.NATIVE || !s.playing) {
+            releaseSession()
+            return
+        }
+        val ms = session ?: MediaSessionCompat(this, "MindPillCalm").also { created ->
+            created.setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() = CalmAudio.play(this@CalmAudioService)
+                override fun onPause() = CalmAudio.pause()
+                override fun onStop() = CalmAudio.stop()
+            })
+            session = created
+        }
+        ms.setMetadata(
+            MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, s.title)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "MindPill · Focus & Calm")
+                .build(),
+        )
+        ms.setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_STOP)
+                .setState(PlaybackStateCompat.STATE_PLAYING, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .build(),
+        )
+        ms.isActive = true
+    }
+
+    private fun releaseSession() {
+        session?.let {
+            it.isActive = false
+            it.release()
+        }
+        session = null
     }
 
     /** Older versions synthesised nature sounds on the device and cached them here. */
@@ -478,19 +538,25 @@ class CalmAudioService : Service() {
             this, 23, Intent(this, CalmAudioService::class.java).setAction(ACTION_PAUSE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_brain)
             .setContentTitle(mix)
             .setContentText("Playing offline$until")
             .setContentIntent(open)
-            .addAction(0, "Stop", stop)
+            .addAction(R.drawable.ic_island_pause, "Pause", pause)
+            .addAction(R.drawable.ic_island_stop, "Stop", stop)
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(0, "Pause", pause)
-            .also { LiveUpdates.promote(it, chipText = s.nature?.label ?: s.tone?.label ?: "Calm") }
-            .build()
+        // Native island mode: a real media notification tied to the media session, which is what
+        // system media controls and OEM islands (Now Bar, HyperIsland, Fluid Cloud) surface.
+        // Overlay/Off: a plain notification, so no second island appears next to MindPill's.
+        val token = session?.sessionToken
+        if (token != null) {
+            builder.setStyle(MediaStyle().setMediaSession(token).setShowActionsInCompactView(0, 1))
+        }
+        return builder.build()
     }
 
     companion object {

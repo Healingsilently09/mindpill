@@ -6,17 +6,20 @@ package com.mindpill.app.domain
  * Pagers report the visible item range on every scroll event. While a swipe is in flight the
  * range spans two items (from != to); once it settles both indices point at the same item.
  *
- * Rewatches never count. Each platform keeps its own memory:
- *  - the highest settled index in the current feed: only moving past it counts, so scrolling back
- *    to an earlier reel and forward again (5 -> 6 -> 5 -> 6) adds nothing;
- *  - a bounded cache of recently visited reels (index -> content fingerprint such as creator and
- *    caption). A different fingerprint at a known index reveals a refreshed feed (new feed,
- *    indices start over) and a fingerprint seen in an earlier feed is a rewatch, not a new reel.
- *    A fingerprint that shows up at two positions of one feed can't identify content (static
- *    labels like "Follow"), so it is ignored from then on.
- * Memory survives brief interruptions (comment and share sheets, a quick app switch) and expires
- * only after [sessionGapMs] away from the feed. When the app reports no indices at all we fall
- * back to a time-based debounce.
+ * Counting works on *relative steps*, not absolute positions, because both apps recycle and trim
+ * their feed lists: after a dozen reels the same positions come round again, so "only count above
+ * the highest index" would freeze the count. Instead each platform tracks how many reels you are
+ * [behind] the newest one you've reached:
+ *  - one step back adds one to [behind]; one step forward first pays that back (a rewatch) and
+ *    only counts once you are at the front again, so 5 -> 6 -> 5 -> 6 counts once;
+ *  - a jump of several positions at once is the list being re-indexed (or events coalescing),
+ *    never a reason to count more than one reel;
+ *  - when the reel's content fingerprint (creator, caption) could be read, it is the final word:
+ *    a fingerprint already seen is a rewatch, a new one is a new reel even at a reused position.
+ *    A fingerprint repeating on consecutive different reels is a static label ("Follow"), so it is
+ *    ignored from then on.
+ * Memory survives comment/share sheets; it is cleared when you leave the app ([onAppExit]) and
+ * after [sessionGapMs] away from the feed.
  */
 class SwipeCounter(
     private val minIntervalMs: Long = 350,
@@ -25,25 +28,13 @@ class SwipeCounter(
     private val cacheSize: Int = 256,
 ) {
     private class Memory(cacheSize: Int) {
-        // Current feed
-        var feed = 0
-        var lastSettled = NO_INDEX
-        var highest = NO_INDEX
-        val indexFingerprints = BoundedMap<Int, String>(cacheSize)
-        val fingerprintIndex = BoundedMap<String, Int>(cacheSize)
-        // Across feeds (until the session expires)
-        val seenInFeed = BoundedMap<String, Int>(cacheSize)
+        var lastIndex = NO_INDEX
+        var behind = 0
+        var lastFingerprint: String? = null
+        val seen = BoundedMap<String, Unit>(cacheSize)
         val ambiguous = BoundedMap<String, Unit>(cacheSize)
         var lastCountAt: Long? = null
         var leftAt: Long? = null
-
-        fun newFeed() {
-            feed++
-            lastSettled = NO_INDEX
-            highest = NO_INDEX
-            indexFingerprints.clear()
-            fingerprintIndex.clear()
-        }
     }
 
     private val memories = HashMap<Platform, Memory>()
@@ -51,7 +42,12 @@ class SwipeCounter(
     /** Forgets everything (all platforms). */
     fun reset() = memories.clear()
 
-    /** The user left [platform]'s feed (sheet, other screen, other app). Memory is kept for a while. */
+    /** The user left [platform] entirely (home, another app): its next visit starts fresh. */
+    fun onAppExit(platform: Platform) {
+        memories.remove(platform)
+    }
+
+    /** The feed went out of view inside the app (sheet, profile, search): memory is kept a while. */
     fun onSurfaceLeft(platform: Platform, now: Long) {
         memories[platform]?.let { if (it.leftAt == null) it.leftAt = now }
     }
@@ -68,37 +64,56 @@ class SwipeCounter(
         val index = if (fromIndex >= 0) fromIndex else toIndex
         if (index < 0) return debounced(m, now, fallbackIntervalMs)
 
+        val first = m.lastIndex == NO_INDEX
+        val step = if (first) 0 else index - m.lastIndex
+        if (!first && step == 0) return false // same reel, more events
+        m.lastIndex = index
+
         val fp = fingerprint?.takeUnless { it in m.ambiguous }
-        if (fp != null) {
-            val elsewhere = m.fingerprintIndex[fp]
-            if (elsewhere != null && elsewhere != index) {
-                // Same "fingerprint" at two positions of one feed: it isn't identifying the reel.
-                m.ambiguous[fp] = Unit
-                return settle(m, index, null, now)
-            }
-            val known = m.indexFingerprints[index]
-            if (known != null && known != fp && known !in m.ambiguous) m.newFeed() // feed refreshed
+        if (fp != null && fp == m.lastFingerprint && !first) {
+            // The same text on two different reels can't identify either of them.
+            m.ambiguous[fp] = Unit
+            return stepCount(m, step, now)
         }
-        return settle(m, index, fp, now)
+        m.lastFingerprint = fp ?: m.lastFingerprint
+        if (first) {
+            fp?.let { m.seen[it] = Unit }
+            return false // the reel already on screen when tracking started
+        }
+        if (fp != null) {
+            val rewatch = fp in m.seen
+            m.seen[fp] = Unit
+            return if (rewatch) {
+                if (step > 0) m.behind = (m.behind - step).coerceAtLeast(0) else m.behind += -step
+                false
+            } else {
+                m.behind = 0 // new content: we're at the front, wherever the index says
+                debounced(m, now, minIntervalMs)
+            }
+        }
+        return stepCount(m, step, now)
     }
 
-    private fun settle(m: Memory, index: Int, fp: String?, now: Long): Boolean {
-        val rewatch = fp != null && m.seenInFeed[fp]?.let { it != m.feed } == true
-        val first = m.lastSettled == NO_INDEX
-        m.lastSettled = index
-        if (fp != null) {
-            m.indexFingerprints[index] = fp
-            m.fingerprintIndex[fp] = index
-            if (m.seenInFeed[fp] == null) m.seenInFeed[fp] = m.feed
+    /** Position-only rule (no usable fingerprint). */
+    private fun stepCount(m: Memory, step: Int, now: Long): Boolean = when {
+        step == -1 -> {
+            m.behind++
+            false
         }
-        if (first) {
-            m.highest = index // the reel already on screen when tracking started
-            return false
+        step < -1 -> {
+            // Several positions back at once: the list was re-indexed (items trimmed from the
+            // front), not several back-swipes. Re-anchor here without counting.
+            m.behind = 0
+            false
         }
-        if (index <= m.highest) return false // scrolled back: a rewatch
-        m.highest = index
-        if (rewatch) return false // came back in a refreshed feed
-        return debounced(m, now, minIntervalMs)
+        m.behind >= step -> {
+            m.behind -= step // stepping forward through reels already watched
+            false
+        }
+        else -> {
+            m.behind = 0
+            debounced(m, now, minIntervalMs) // at most one reel per settle
+        }
     }
 
     private fun debounced(m: Memory, now: Long, interval: Long): Boolean {

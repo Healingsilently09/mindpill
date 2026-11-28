@@ -1,6 +1,7 @@
 package com.mindpill.app.data.settings
 
 import android.content.Context
+import android.os.Build
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -30,7 +31,9 @@ class SettingsRepository(context: Context) {
         val instagramLimit = intPreferencesKey("instagram_limit")
         val youtubeLimit = intPreferencesKey("youtube_limit")
         val glass = floatPreferencesKey("glass_translucency")
-        val island = booleanPreferencesKey("dynamic_island")
+        /** Legacy on/off switch for the overlay island (before modes). */
+        val legacyIsland = booleanPreferencesKey("dynamic_island")
+        val islandMode = stringPreferencesKey("island_mode")
         val pillEnabled = booleanPreferencesKey("pill_enabled")
         val pillSize = stringPreferencesKey("pill_size")
         val manualLock = booleanPreferencesKey("manual_lock")
@@ -60,7 +63,8 @@ class SettingsRepository(context: Context) {
             instagramLimit = p[Keys.instagramLimit] ?: p[Keys.legacyDailyLimit] ?: d.instagramLimit,
             youtubeLimit = p[Keys.youtubeLimit] ?: p[Keys.legacyDailyLimit] ?: d.youtubeLimit,
             glassTranslucency = (p[Keys.glass] ?: d.glassTranslucency).coerceIn(0f, 1f),
-            islandEnabled = p[Keys.island] ?: d.islandEnabled,
+            islandMode = p[Keys.islandMode]?.let { runCatching { IslandMode.valueOf(it) }.getOrNull() }
+                ?: if (p[Keys.legacyIsland] == false) IslandMode.OFF else IslandMode.defaultFor(Build.VERSION.SDK_INT),
             pillEnabled = p[Keys.pillEnabled] ?: d.pillEnabled,
             pillSize = p[Keys.pillSize]?.let { runCatching { PillSize.valueOf(it) }.getOrNull() } ?: d.pillSize,
             manualLock = p[Keys.manualLock] ?: d.manualLock,
@@ -100,7 +104,7 @@ class SettingsRepository(context: Context) {
         it[key] = v.coerceIn(AppSettings.MIN_LIMIT, AppSettings.MAX_LIMIT)
     }
     suspend fun setGlassTranslucency(v: Float) = edit { it[Keys.glass] = v.coerceIn(0f, 1f) }
-    suspend fun setIslandEnabled(v: Boolean) = edit { it[Keys.island] = v }
+    suspend fun setIslandMode(v: IslandMode) = edit { it[Keys.islandMode] = v.name }
     suspend fun setPillEnabled(v: Boolean) = edit { it[Keys.pillEnabled] = v }
     suspend fun setPillSize(v: PillSize) = edit { it[Keys.pillSize] = v.name }
     suspend fun setManualLock(v: Boolean) = edit { it[Keys.manualLock] = v }

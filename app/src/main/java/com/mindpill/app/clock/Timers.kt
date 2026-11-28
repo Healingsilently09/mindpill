@@ -19,6 +19,9 @@ import com.mindpill.app.domain.clock.HabitTimer
 import com.mindpill.app.domain.clock.TimerBoard
 import com.mindpill.app.domain.clock.TimerStatus
 import com.mindpill.app.util.LiveUpdates
+import com.mindpill.app.data.settings.IslandMode
+import com.mindpill.app.service.DynamicIsland
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -139,7 +142,7 @@ class TimerService : Service() {
             return
         }
         scope.launch {
-            TimerEngine.timers.collect { list ->
+            combine(TimerEngine.timers, DynamicIsland.mode) { list, _ -> list }.collect { list ->
                 if (!TimerBoard.anyRunning(list)) {
                     ServiceCompat.stopForeground(this@TimerService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -170,8 +173,9 @@ class TimerService : Service() {
                     setUsesChronometer(true)
                     setChronometerCountDown(true)
                 }
-                // Live Update: the countdown rides in the status bar chip on Android 16.
-                LiveUpdates.promote(this)
+                // Native island mode: a Live Update, so the countdown rides in the status bar chip
+                // on Android 16 (and OEM islands). Overlay/Off keep it a plain notification.
+                if (DynamicIsland.mode.value == IslandMode.NATIVE) LiveUpdates.promote(this)
             }
             .build()
     }

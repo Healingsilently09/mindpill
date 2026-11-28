@@ -1,6 +1,6 @@
 # MindPill
 
-**Scroll on purpose.** MindPill is a 100% offline, zero-ads, privacy-first Android app that counts your Instagram Reels and YouTube Shorts, locks the feeds when you ask it to, and shields you from 18+ content.
+**Scroll on purpose.** MindPill is a 100% offline, zero-ads, privacy-first Android app that counts your Instagram Reels and YouTube Shorts (each against its own daily limit), times long YouTube videos separately, locks the feeds when you ask it to, and shields you from 18+ content.
 
 - **No INTERNET permission.** The manifest strips every network permission, so nothing can leave the device.
 - **On-device only.** Counts, schedules and Shield lists live in Room and DataStore. They're excluded from cloud backups and device transfer.
@@ -30,30 +30,44 @@
 
 | Tab | What it does |
 | --- | --- |
-| **Today** | Progress ring (count and "X left of limit"), animated Brain Mascot, streak badge, quick *Lock Reels & Shorts* toggle |
-| **Blocks** | 24h "Your day" timeline with a **Now** marker; Night Lock (custom curfew), At My Limit, Cooldown ("X reels every Y hours"), custom focus schedules, Strict Lock (30-second breathing countdown before anything can be switched off) |
+| **Today** | Two independent feed cards (Instagram Reels and YouTube Shorts), each with its own ring, "X left" and a −/+ limit adjuster; long-video (deep-dive) time against its own limit; animated Brain Mascot and streak badge; quick *Lock Reels & Shorts* toggle |
+| **Blocks** | 24h "Your day" timeline with a **Now** marker and each feed's lock status; Night Lock (custom curfew), At My Limit (each feed locks at its own limit), Cooldown ("X reels every Y hours"), custom focus schedules, Strict Lock (30-second breathing countdown before anything can be switched off) |
 | **Battle** | Offline solo discipline challenges, milestone badges, a daily-goal streak tracker |
-| **Progress** | Daily/Weekly toggle, date switcher, hourly or daily bar chart, Total Reels and Time Spent, Instagram vs YouTube breakdown, 7-day streak circles |
+| **Progress** | Daily/Weekly toggle, date switcher, hourly or daily bar chart, Instagram Reels and YouTube Shorts counts against their own limits, short-video and long-video time, Instagram vs YouTube breakdown, 7-day streak circles |
 | **Clock** | Smart Alarms (gentle volume, dismiss challenges), one-tap habit timers, world clock, all offline |
 | **Calm** | Two-layer mixer: 10 Solfeggio tones (174–963 Hz) and 4 binaural beats (40 Hz gamma, 10 Hz alpha, 6 Hz theta, 2 Hz delta) over 7 nature loops (Heavy Rain, Waterfall, Mountain Wind, Morning Birds, Ocean Waves, Night Crickets: real CC0 field recordings, plus Brown Noise), with a sleep timer. Sources: [`tools/soundscapes/SOURCES.md`](tools/soundscapes/SOURCES.md) |
-| **Settings** | Daily limit, floating pill size, mood preview, permission wizard, 18+ Shield (custom keywords and domains, strict countdown lock) |
+| **Settings** | Appearance (System/Day/Night, Glass translucency slider from Clear to Frosted), separate Instagram Reels and YouTube Shorts limits, deep-dive limit, floating pill size, Dynamic Island mode (Native / Overlay / Off), mood preview, permission wizard, Uninstall Protection, optional PIN, 18+ Shield (custom keywords and domains, strict countdown lock) |
 
-The **Brain Mascot** changes mood with the share of your daily limit you've used: Happy (under 50%), Focused (50–79%), Worried (80–99%), Dizzy (100% and over).
+The **Brain Mascot** changes mood with the share of a daily limit you've used, following whichever feed is closer to its own limit: Happy (under 50%), Focused (50–79%), Worried (80–99%), Dizzy (100% and over). Streaks and challenges use both limits combined as the daily goal.
+
+**Counting is rewatch-proof.** Each feed keeps its own memory of how far behind the newest reel you are, so scrolling back to rewatch (5 → 6 → 5 → 6) never adds to the count, and the pagers' recycled positions can't freeze it. Where the reel's creator and caption can be read, they confirm new vs. already-seen reels. Memory survives comment and share sheets and resets when you leave the app.
+
+**Dynamic Island** (Settings → Dynamic Island) shows running habit timers and Calm audio as a live activity, in exactly one place:
+
+| Mode | What you get |
+| --- | --- |
+| **Native** (default on Android 16+) | The phone's own surfaces: Android 16 Live Updates for timers, a media session with Play/Pause/Stop for Calm, picked up by OEM islands such as Samsung's Now Bar, Xiaomi's HyperIsland and OPPO/OnePlus Fluid Cloud |
+| **Overlay** (default before Android 16) | MindPill's own capsule at the top centre, placed below the status bar and any camera cutout and clear of the Brain Pill; tap to expand Play/Pause/Stop. Notifications stay plain so no second island appears |
+| **Off** | Plain notifications only |
 
 ### Services
 
 - **`MindPillAccessibilityService`** finds the Reels/Shorts pagers by view id and counts one reel each time the pager settles on a new item, with a debounce fallback. It also measures watch time, enforces active Block locks (presses Back and shows a full-screen overlay), and runs the 18+ Shield. The Shield checks browser address bars (Chrome, Edge, Brave, Samsung Internet, Firefox, Opera, DuckDuckGo, Vivaldi, Kiwi and others), window titles and in-app WebViews against a built-in offline blocklist, then shows a **Breathe & Refocus** overlay.
-- **`FloatingOverlayService`** shows a draggable Brain pill with a live count while Reels/Shorts are on screen. Tap it to open the app. It runs as a `specialUse` foreground service with a silent, minimum-importance notification.
-- **`MindPillWidgetProvider`** is a 2×2 home-screen widget showing count / limit, what's left today, and the streak. The card colour and mascot follow the current mood.
+- **`FloatingOverlayService`** shows a draggable Brain pill while Reels/Shorts are on screen, with the count and limit of the feed on screen only (Instagram on Reels, YouTube on Shorts). Tap it to open the app. It runs as a `specialUse` foreground service with a silent, minimum-importance notification.
+- **`DynamicIsland`** drives the Overlay-mode capsule from live timer and Calm state (no polling; a 1-second tick only while a countdown is visible), and tells the timer and Calm notifications which island mode is active.
+- **`TimerService`** / **`CalmAudioService`** are foreground services that exist only while a timer runs or Calm audio plays. Calm streams bundled OGG loops through the platform decoder.
+- **`MindPillWidgetProvider`** is a 2×2 home-screen widget showing both feeds' counts and limits, what's left today, and the streak. The card colour and mascot follow the current mood.
 
 ## Permissions
 
 | Permission | Why |
 | --- | --- |
 | Accessibility service | Count swipes and watch time, enforce locks, power the 18+ Shield |
-| Display over other apps | Floating pill |
+| Display over other apps | Floating pill, Overlay-mode Dynamic Island |
 | Usage access (optional) | Show how long Instagram/YouTube were open, from Android's own usage stats |
-| Notifications / foreground service | Silent notification that keeps the pill alive |
+| Notifications / foreground service | Silent notification that keeps the pill alive; timer and Calm notifications |
+| Promoted notifications (Android 16) | Live Updates for running timers in Native island mode |
+| Exact alarms, full-screen intent | Smart Alarms that ring on time over the lock screen |
 
 ## Build
 
@@ -69,14 +83,18 @@ The optimised APK (R8-shrunk, unused resources removed, baseline profile include
 
 ```
 app/src/main/java/com/mindpill/app/
-├── domain/      Pure Kotlin: mood, schedules, block engine, streaks, challenges, swipe counting, Shield matcher (unit tested)
+├── domain/      Pure Kotlin: mood, schedules, block engine, streaks, challenges, swipe counting, Shield matcher,
+│                clock and audio math, Dynamic Island policy and placement (unit tested)
 ├── data/        Room entities/DAOs, DataStore settings, repositories
-├── service/     Accessibility service, overlays, floating pill, boot receiver
+├── service/     Accessibility service, overlays, floating pill, Dynamic Island, boot receiver
+├── clock/       Alarms, ring screen, habit timers
+├── audio/       Focus & Calm playback (tones on AudioTrack, nature loops on MediaPlayer, media session)
 ├── widget/      Home-screen widget
-└── ui/          Jetpack Compose (Material 3) screens, components, theme
+└── ui/          Jetpack Compose (Material 3) screens, components, Liquid Glass material, theme
+tools/soundscapes/  Scripts that build the bundled nature loops (CC0 field recordings + synthesised brown noise)
 ```
 
-Stack: Kotlin 2.0, Jetpack Compose (Material 3), Room, DataStore, AGP 8.7, Gradle 8.10. minSdk 26, target/compile SDK 35.
+Stack: Kotlin 2.0, Jetpack Compose (Material 3), Haze (live blur), Room, DataStore, AndroidX Media, AGP 8.7, Gradle 8.10. minSdk 26, target/compile SDK 35. The version is derived from git (`versionCode` = commit count, `versionName` = `1.0.<count>`).
 
 ## Notes
 

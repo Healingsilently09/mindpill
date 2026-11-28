@@ -42,3 +42,22 @@ class IslandPolicyTest {
         assertFalse(IslandPolicy.needsTicks(m))
     }
 }
+
+class IslandPlacementTest {
+    private val w = 1080
+
+    @Test fun `sits below the status bar or a deeper cutout, whichever is lower`() {
+        assertEquals(80 + 12, IslandPlacement.top(w, 80, emptyList(), 600, 100, 12, null))
+        // A tall centre punch-hole that reaches below the status bar.
+        val hole = ScreenBox(500, 20, 580, 120)
+        assertEquals(120 + 12, IslandPlacement.top(w, 80, listOf(hole), 600, 100, 12, null))
+    }
+
+    @Test fun `moves below the brain pill when they would overlap`() {
+        val pill = ScreenBox(700, 90, 1000, 190) // top-right, in the capsule's band
+        assertEquals(190 + 12, IslandPlacement.top(w, 80, emptyList(), 600, 100, 12, pill))
+        // A pill parked lower down, or at the far edge clear of the capsule, changes nothing.
+        assertEquals(92, IslandPlacement.top(w, 80, emptyList(), 600, 100, 12, ScreenBox(700, 900, 1000, 1000)))
+        assertEquals(92, IslandPlacement.top(w, 80, emptyList(), 400, 100, 12, ScreenBox(980, 90, 1080, 190)))
+    }
+}

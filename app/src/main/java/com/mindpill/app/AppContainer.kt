@@ -36,6 +36,8 @@ object LiveState {
     val accessibilityConnected = MutableStateFlow(false)
     /** True while MindPill's own screen is visible (the Dynamic Island steps aside then). */
     val appInForeground = MutableStateFlow(false)
+    /** Screen bounds of the Reels/Shorts Brain Pill while it shows (the island avoids it). */
+    val pillBounds = MutableStateFlow<android.graphics.Rect?>(null)
 }
 
 class MindPillApp : Application() {

@@ -14,6 +14,7 @@ import com.mindpill.app.data.ChallengeRun
 import com.mindpill.app.data.PlatformCounts
 import com.mindpill.app.domain.MoodCalculator
 import com.mindpill.app.data.settings.AppSettings
+import com.mindpill.app.data.settings.IslandMode
 import com.mindpill.app.data.settings.PillSize
 import com.mindpill.app.data.settings.ThemeMode
 import com.mindpill.app.domain.Badge
@@ -370,7 +371,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun setGlassTranslucency(v: Float) = viewModelScope.launch { c.settings.setGlassTranslucency(v) }
-    fun setIslandEnabled(v: Boolean) = viewModelScope.launch { c.settings.setIslandEnabled(v) }
+    fun setIslandMode(v: IslandMode) = viewModelScope.launch { c.settings.setIslandMode(v) }
 
     fun parseDailyLimit(raw: String): Int? = AppSettings.parseDailyLimit(raw)
     fun setPillEnabled(v: Boolean) = viewModelScope.launch { c.settings.setPillEnabled(v) }

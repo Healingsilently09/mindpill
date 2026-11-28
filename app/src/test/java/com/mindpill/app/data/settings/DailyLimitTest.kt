@@ -46,6 +46,8 @@ class DailyLimitTest {
 
     @Test fun `glass translucency defaults to the balanced middle`() {
         assertEquals(AppSettings.DEFAULT_GLASS, AppSettings().glassTranslucency, 0f)
-        assertTrue(AppSettings().islandEnabled)
+        assertEquals(IslandMode.OVERLAY, AppSettings().islandMode)
+        assertEquals(IslandMode.NATIVE, IslandMode.defaultFor(36))
+        assertEquals(IslandMode.OVERLAY, IslandMode.defaultFor(34))
     }
 }

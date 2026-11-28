@@ -88,6 +88,8 @@ dependencies {
     // Installs the baseline profile (ours + the ones Compose ships) on sideloaded installs, so hot
     // UI code is AOT-compiled from the first launch instead of interpreted.
     implementation(libs.androidx.profileinstaller)
+    // Media session + MediaStyle for Calm audio: system media controls and OEM islands.
+    implementation(libs.androidx.media)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

@@ -19,10 +19,16 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.mindpill.app.R
+import com.mindpill.app.domain.island.IslandPlacement
+import com.mindpill.app.domain.island.ScreenBox
 
 /**
  * The Dynamic Island: a black Liquid Glass capsule at the top centre of the screen, separate from
  * the Reels/Shorts Brain Pill (which lives at a screen edge), so both can show at once.
+ *
+ * Placement ([IslandPlacement]): centred, below the status bar and any top camera cutout (so it
+ * works on centre punch-holes, corner holes and notches alike), and below the Brain Pill if the
+ * pill is parked where the capsule would be.
  *
  * Compact: emoji, a short title and the countdown (or a playing indicator). Tap to expand into a
  * wider card with controls; tap again, tap outside, or wait a few seconds to collapse. Motion is
@@ -110,6 +116,8 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
 
     private var attached = false
     private var expanded = false
+    private var params: WindowManager.LayoutParams? = null
+    private var avoid: ScreenBox? = null
     private val collapseLater = Runnable { collapse() }
 
     val isShowing: Boolean get() = attached
@@ -128,10 +136,15 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = statusBarHeight() + dp(6f)
+            y = placementTop()
             title = "MindPill Dynamic Island"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                // Positioned below the cutout ourselves; never let the system shift it into it.
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         if (runCatching { wm.addView(root, lp) }.isFailure) return
+        params = lp
         attached = true
         // Grow in from the centre.
         capsule.scaleX = 0.4f
@@ -142,6 +155,53 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
 
     fun update(content: Content) {
         if (attached) render(content)
+    }
+
+    /** Keep clear of this rectangle (the Brain Pill), re-placing the capsule if needed. */
+    fun avoid(box: ScreenBox?) {
+        if (box == avoid) return
+        avoid = box
+        reposition()
+    }
+
+    /** Moves the window only when its target position actually changes (no per-frame relayout). */
+    private fun reposition() {
+        val lp = params ?: return
+        if (!attached) return
+        val y = placementTop()
+        if (y != lp.y) {
+            lp.y = y
+            runCatching { wm.updateViewLayout(root, lp) }
+        }
+    }
+
+    private fun placementTop(): Int {
+        // Room for the expanded capsule, so the decision doesn't flip on every tap or tick.
+        val width = dp(EXPANDED_WIDTH_DP)
+        val height = dp(EXPANDED_HEIGHT_DP)
+        val (statusBottom, cutouts) = topInsets()
+        return IslandPlacement.top(
+            screenWidth = context.resources.displayMetrics.widthPixels,
+            statusBarBottom = statusBottom,
+            topCutouts = cutouts,
+            islandWidth = width,
+            islandHeight = height,
+            gap = dp(6f),
+            pill = avoid,
+        )
+    }
+
+    /** Status bar height and the top display-cutout rectangles (punch-holes, notches). */
+    private fun topInsets(): Pair<Int, List<ScreenBox>> {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val insets = wm.currentWindowMetrics.windowInsets
+            val status = insets.getInsets(android.view.WindowInsets.Type.statusBars()).top
+            val cutouts = insets.displayCutout?.boundingRects.orEmpty()
+                .filter { it.top <= status || it.top == 0 }
+                .map { ScreenBox(it.left, it.top, it.right, it.bottom) }
+            return (if (status > 0) status else statusBarHeight()) to cutouts
+        }
+        return statusBarHeight() to emptyList()
     }
 
     fun hide() {
@@ -156,6 +216,7 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         if (!attached) return
         attached = false
         expanded = false
+        params = null
         controls.visibility = View.GONE
         runCatching { wm.removeView(root) }
     }
@@ -270,5 +331,7 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
     private companion object {
         const val ACCENT = 0xFFF3B768.toInt()
         const val AUTO_COLLAPSE_MS = 5_000L
+        const val EXPANDED_WIDTH_DP = 300f
+        const val EXPANDED_HEIGHT_DP = 46f
     }
 }

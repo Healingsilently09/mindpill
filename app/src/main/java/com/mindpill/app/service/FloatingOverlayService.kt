@@ -208,7 +208,11 @@ class FloatingOverlayService : Service() {
             brainView = brain
             countView = text
             shownSize = sizeDp
-            if (firstTime) root.post { window.snapToEdge(animate = false) { x, y -> lastX = x; lastY = y } }
+            if (firstTime) {
+                root.post { window.snapToEdge(animate = false) { x, y -> settled(window, x, y) } }
+            } else {
+                root.post { LiveState.pillBounds.value = window.bounds() }
+            }
         }
     }
 
@@ -234,7 +238,7 @@ class FloatingOverlayService : Service() {
                     if (moved) window.moveTo(startX + dx.toInt(), startY + dy.toInt())
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (moved) {
-                    window.snapToEdge { x, y -> lastX = x; lastY = y }
+                    window.snapToEdge { x, y -> settled(window, x, y) }
                 } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                     v.performClick()
                     startActivity(
@@ -247,7 +251,15 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    /** Remembers where the pill came to rest and tells the Dynamic Island to stay clear of it. */
+    private fun settled(window: GlassPillWindow, x: Int, y: Int) {
+        lastX = x
+        lastY = y
+        LiveState.pillBounds.value = window.bounds()
+    }
+
     private fun hidePill() {
+        LiveState.pillBounds.value = null
         glass?.dismissAnimated()
         glass = null
         brainView = null

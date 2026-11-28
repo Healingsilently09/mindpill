@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mindpill.app.data.settings.AppSettings
+import com.mindpill.app.data.settings.IslandMode
 import com.mindpill.app.data.settings.PillSize
 import com.mindpill.app.data.settings.ThemeMode
 import com.mindpill.app.domain.BuiltInBlocklist
@@ -191,12 +192,27 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
         // Dynamic Island: top-centre live activity for timers and Calm audio (apart from the pill).
         item("island") {
             MindCard(contentPadding = SettingsCardPadding) {
-                ToggleRow(
-                    Icons.Rounded.Timer, "Dynamic Island",
-                    if (overlayOk) "Top-centre capsule for running timers and Calm sounds. Tap to expand"
-                    else "Needs the overlay permission",
-                    s.islandEnabled,
-                    vm::setIslandEnabled,
+                SectionLabel("Dynamic Island · timers & Calm")
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    IslandMode.entries.forEachIndexed { i, mode ->
+                        SegmentedButton(
+                            selected = s.islandMode == mode,
+                            onClick = { vm.setIslandMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(i, IslandMode.entries.size),
+                            colors = SegmentedButtonDefaults.colors(activeContainerColor = MindColors.Amber, activeContentColor = MindColors.OnAmber, inactiveContainerColor = Color.Transparent, inactiveContentColor = MindColors.TextPrimary),
+                        ) { Text(mode.label) }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    when (s.islandMode) {
+                        IslandMode.NATIVE -> "Your phone's own live activity: Live Updates on Android 16, media controls and OEM islands (Now Bar, HyperIsland, Fluid Cloud)."
+                        IslandMode.OVERLAY -> if (overlayOk) "MindPill's capsule at the top, clear of the camera and the Brain Pill. Tap to expand."
+                            else "MindPill's capsule at the top. Needs the overlay permission."
+                        IslandMode.OFF -> "No island: timers and Calm show as normal notifications."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MindColors.TextSecondary,
                 )
             }
         }

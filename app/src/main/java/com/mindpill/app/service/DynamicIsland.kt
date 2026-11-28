@@ -16,6 +16,12 @@ import com.mindpill.app.domain.clock.TimerStatus
 import com.mindpill.app.domain.island.IslandActivity
 import com.mindpill.app.domain.island.IslandModel
 import com.mindpill.app.domain.island.IslandPolicy
+import com.mindpill.app.domain.island.ScreenBox
+import com.mindpill.app.data.settings.IslandMode
+import android.os.Build
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.mindpill.app.util.Permissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,8 +41,18 @@ object DynamicIsland {
     private val handler = Handler(Looper.getMainLooper())
     private var window: DynamicIslandWindow? = null
     private var model: IslandModel? = null
+    private var pill: ScreenBox? = null
     private var installed = false
     private lateinit var app: Context
+
+    private val _mode = MutableStateFlow(IslandMode.defaultFor(Build.VERSION.SDK_INT))
+
+    /**
+     * The chosen island mode, readable synchronously by notification builders: NATIVE asks for
+     * Live Updates / media-session surfaces, OVERLAY and OFF keep notifications plain so the
+     * phone's own island never duplicates (or overlaps) MindPill's capsule.
+     */
+    val mode: StateFlow<IslandMode> = _mode.asStateFlow()
 
     private val tick = object : Runnable {
         override fun run() {
@@ -50,7 +66,11 @@ object DynamicIsland {
         if (installed) return
         installed = true
         app = context.applicationContext
-        val enabled = app.appContainer.settings.settings.map { it.islandEnabled }.distinctUntilChanged()
+        scope.launch {
+            app.appContainer.settings.settings.map { it.islandMode }.distinctUntilChanged().collect { _mode.value = it }
+        }
+        // The overlay capsule exists only in OVERLAY mode.
+        val enabled = mode.map { it == IslandMode.OVERLAY }.distinctUntilChanged()
         val audio = CalmAudio.state.map { s ->
             if (s.hasSound && (s.playing || s.paused)) IslandActivity.Audio(s.title, s.emoji, s.playing) else null
         }.distinctUntilChanged()
@@ -58,6 +78,13 @@ object DynamicIsland {
             combine(enabled, LiveState.appInForeground, TimerEngine.timers, audio) { on, fg, timers, a ->
                 IslandPolicy.model(on, fg, timers, a)
             }.distinctUntilChanged().collect(::apply)
+        }
+        // Stay clear of the Reels/Shorts Brain Pill wherever it is parked.
+        scope.launch {
+            LiveState.pillBounds.collect { r ->
+                pill = r?.let { ScreenBox(it.left, it.top, it.right, it.bottom) }
+                window?.avoid(pill)
+            }
         }
     }
 
@@ -69,6 +96,7 @@ object DynamicIsland {
             return
         }
         val w = window ?: DynamicIslandWindow(app, Controls).also { window = it }
+        w.avoid(pill)
         val content = contentFor(next)
         if (w.isShowing) w.update(content) else w.show(content)
         if (IslandPolicy.needsTicks(next)) handler.post(tick)

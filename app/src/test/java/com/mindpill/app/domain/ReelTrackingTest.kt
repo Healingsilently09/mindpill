@@ -84,8 +84,8 @@ class ReelTrackingTest {
         c.onScroll(ig, 0, 0, 0, "@alice dance")
         assertTrue(c.onScroll(ig, 1, 1, 1_000, "@bob cooking"))
         assertTrue(c.onScroll(ig, 2, 2, 2_000, "@carol cats"))
-        // Pull-to-refresh: index 0 now holds a different reel, so this is a new feed.
-        assertFalse(c.onScroll(ig, 0, 0, 3_000, "@dave surf"))
+        // Pull-to-refresh: index 0 now holds a different, unseen reel: that's a new one.
+        assertTrue(c.onScroll(ig, 0, 0, 3_000, "@dave surf"))
         assertFalse(c.onScroll(ig, 1, 1, 4_000, "@bob cooking"))  // seen before the refresh: rewatch
         assertTrue(c.onScroll(ig, 2, 2, 5_000, "@erin travel"))
     }
@@ -192,5 +192,42 @@ class ReelTrackingTest {
         assertEquals("45s", StatsAggregator.formatDuration(45_000))
         assertEquals("12m", StatsAggregator.formatDuration(12 * 60_000L))
         assertEquals("1h 05m", StatsAggregator.formatDuration(65 * 60_000L))
+    }
+
+    @Test fun `recycled positions never freeze the count`() {
+        // The pager trims old items, so positions come round again after a dozen reels.
+        val c = SwipeCounter()
+        val ig = Platform.INSTAGRAM
+        c.onScroll(ig, 0, 0, 0)
+        var t = 1_000L
+        var counted = 0
+        repeat(3) { lap ->
+            (1..9).forEach { i -> if (c.onScroll(ig, i, i, t)) counted++; t += 1_000 }
+            // Trim: the next reel reports a lower position (9 -> 2) without any back-swipe.
+            assertFalse("lap $lap re-anchors", c.onScroll(ig, 1, 1, t)); t += 1_000
+        }
+        assertTrue("counted $counted of 27 forward swipes", counted >= 24)
+        assertTrue(c.onScroll(ig, 2, 2, t)) // and it keeps counting
+    }
+
+    @Test fun `a fingerprint turns a reused position into a counted reel`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        c.onScroll(yt, 0, 0, 0, "@a")
+        (1..9).forEach { assertTrue(c.onScroll(yt, it, it, it * 1_000L, "@r$it")) }
+        // Re-indexed list: position 3 now shows a reel never seen before.
+        assertTrue(c.onScroll(yt, 3, 3, 20_000, "@fresh"))
+        // ...while scrolling back onto a seen reel never counts, whatever its position.
+        assertFalse(c.onScroll(yt, 2, 2, 21_000, "@r9"))
+    }
+
+    @Test fun `leaving the app starts a fresh session`() {
+        val c = SwipeCounter()
+        val ig = Platform.INSTAGRAM
+        c.onScroll(ig, 0, 0, 0)
+        assertTrue(c.onScroll(ig, 1, 1, 1_000))
+        c.onAppExit(ig)
+        assertFalse(c.onScroll(ig, 5, 5, 2_000)) // reopened: the reel on screen is the new baseline
+        assertTrue(c.onScroll(ig, 6, 6, 3_000))
     }
 }

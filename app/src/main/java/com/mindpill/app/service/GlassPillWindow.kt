@@ -59,6 +59,13 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
     val x: Int get() = window.attributes.x
     val y: Int get() = window.attributes.y
 
+    /** Where the pill sits on screen (null before its first layout), for the Dynamic Island. */
+    fun bounds(): android.graphics.Rect? {
+        val decor = window.decorView
+        if (decor.width == 0 || decor.height == 0) return null
+        return android.graphics.Rect(x, y, x + decor.width, y + decor.height)
+    }
+
     init {
         dialog.setContentView(content)
         dialog.setCancelable(false)

@@ -10,6 +10,8 @@ import androidx.core.app.NotificationCompat
  *
  * Promotion needs an ongoing, non-colourised notification with a title on a channel above
  * IMPORTANCE_MIN, plus the POST_PROMOTED_NOTIFICATIONS permission (declared in the manifest).
+ * MediaStyle notifications aren't eligible: Calm audio uses a media session instead. Used only in
+ * the Native island mode, so the phone's island never duplicates MindPill's overlay capsule.
  */
 object LiveUpdates {
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
