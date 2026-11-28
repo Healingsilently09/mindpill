@@ -1,8 +1,11 @@
 package com.mindpill.app.ui.theme
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -12,8 +15,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
@@ -25,9 +32,10 @@ import com.mindpill.app.domain.UsageStatus
  * MindPill's colour system. Day and Night share the same roles so every screen reads the
  * current palette through [MindColors] and switches themes without code changes.
  *
- * Glass opacity mirrors the floating pill: *BlurTint* is the tint laid over live-blurred content
- * (pill: 36–45% obsidian), *GlassTop/GlassBottom* are the denser fallback when blur is
- * unavailable (pill: 85–92%).
+ * Glass is a luminous, iOS-style material: *GlassTop/GlassBottom* are a light, translucent body
+ * (a warm white veil at night, milky white by day) that lets the backdrop glow through,
+ * *GlassSheen* and *GlassRimTop* are the bright top light and specular edge, and *BlurTint* is the
+ * tint laid over live-blurred content. *GlassStrong* is the dense body for the nav bar and dialogs.
  *
  * Naming: *Amber* and *Gold* are brand fills (rings, bars, switches, indicators); *Accent* is
  * the readable brand colour for text and icons; *Glass…* colours build the frosted surfaces.
@@ -86,15 +94,15 @@ val NightPalette = MindPalette(
     OrbAmber = Color(0xFFF3B768).copy(alpha = 0.16f),
     OrbRose = Color(0xFFE86F5A).copy(alpha = 0.10f),
     OrbViolet = Color(0xFF6F5BD6).copy(alpha = 0.12f),
-    GlassTop = Color(0xFF2A2520).copy(alpha = 0.85f),
-    GlassBottom = Color(0xFF141210).copy(alpha = 0.92f),
-    GlassStrong = Color(0xFF1C1A16).copy(alpha = 0.95f),
-    BlurTint = Color(0xFF221E19).copy(alpha = 0.42f),
-    BlurTintStrong = Color(0xFF1C1915).copy(alpha = 0.66f),
+    GlassTop = Color(0xFFFFF3E3).copy(alpha = 0.085f),
+    GlassBottom = Color(0xFFFFF3E3).copy(alpha = 0.04f),
+    GlassStrong = Color(0xFF29251F).copy(alpha = 0.94f),
+    BlurTint = Color(0xFF2B2620).copy(alpha = 0.30f),
+    BlurTintStrong = Color(0xFF27231E).copy(alpha = 0.58f),
     Shadow = Color.Black.copy(alpha = 0.55f),
-    GlassSheen = Color.White.copy(alpha = 0.05f),
-    GlassRimTop = Color.White.copy(alpha = 0.16f),
-    GlassRimBottom = Color.White.copy(alpha = 0.04f),
+    GlassSheen = Color.White.copy(alpha = 0.13f),
+    GlassRimTop = Color.White.copy(alpha = 0.34f),
+    GlassRimBottom = Color.White.copy(alpha = 0.06f),
     Dialog = Color(0xFF1E1B17),
     Card = Color(0xFF1A1815),
     CardHigh = Color.White.copy(alpha = 0.06f),
@@ -124,14 +132,14 @@ val DayPalette = MindPalette(
     OrbAmber = Color(0xFFF3B768).copy(alpha = 0.32f),
     OrbRose = Color(0xFFF28C7A).copy(alpha = 0.18f),
     OrbViolet = Color(0xFFA89BEF).copy(alpha = 0.20f),
-    GlassTop = Color.White.copy(alpha = 0.80f),
-    GlassBottom = Color.White.copy(alpha = 0.72f),
+    GlassTop = Color.White.copy(alpha = 0.78f),
+    GlassBottom = Color.White.copy(alpha = 0.56f),
     GlassStrong = Color(0xFFFFFCF7).copy(alpha = 0.95f),
-    BlurTint = Color.White.copy(alpha = 0.46f),
+    BlurTint = Color.White.copy(alpha = 0.42f),
     BlurTintStrong = Color(0xFFFFFCF7).copy(alpha = 0.70f),
     Shadow = Color(0xFF5A3A10).copy(alpha = 0.22f),
-    GlassSheen = Color.White.copy(alpha = 0.45f),
-    GlassRimTop = Color.White.copy(alpha = 0.95f),
+    GlassSheen = Color.White.copy(alpha = 0.65f),
+    GlassRimTop = Color.White,
     GlassRimBottom = Color(0xFF1E1913).copy(alpha = 0.07f),
     Dialog = Color(0xFFFFFCF7),
     Card = Color(0xFFFFFCF7),
@@ -212,59 +220,38 @@ private val typography = Typography().run {
     )
 }
 
-/** Springs every palette colour toward [target], so Day/Night switches glide instead of snapping. */
-@Composable
-private fun animatedPalette(target: MindPalette): MindPalette {
-    val spec = spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow)
-    @Composable fun Color.anim(label: String) = animateColorAsState(this, spec, label = label).value
-    return with(target) {
-        MindPalette(
-            IsDark = IsDark,
-            Background = Background.anim("bg"),
-            OrbAmber = OrbAmber.anim("orbA"),
-            OrbRose = OrbRose.anim("orbR"),
-            OrbViolet = OrbViolet.anim("orbV"),
-            GlassTop = GlassTop.anim("glassT"),
-            GlassBottom = GlassBottom.anim("glassB"),
-            GlassStrong = GlassStrong.anim("glassS"),
-            BlurTint = BlurTint.anim("blurT"),
-            BlurTintStrong = BlurTintStrong.anim("blurS"),
-            Shadow = Shadow.anim("shadow"),
-            GlassSheen = GlassSheen.anim("sheen"),
-            GlassRimTop = GlassRimTop.anim("rimT"),
-            GlassRimBottom = GlassRimBottom.anim("rimB"),
-            Dialog = Dialog.anim("dialog"),
-            Card = Card.anim("card"),
-            CardHigh = CardHigh.anim("cardHigh"),
-            Track = Track.anim("track"),
-            Outline = Outline.anim("outline"),
-            OutlineStrong = OutlineStrong.anim("outlineS"),
-            Gold = Gold.anim("gold"),
-            Amber = Amber.anim("amber"),
-            OnAmber = OnAmber.anim("onAmber"),
-            Accent = Accent.anim("accent"),
-            AccentContainer = AccentContainer.anim("accentC"),
-            OnAccentContainer = OnAccentContainer.anim("onAccentC"),
-            TextPrimary = TextPrimary.anim("text1"),
-            TextSecondary = TextSecondary.anim("text2"),
-            TextMuted = TextMuted.anim("text3"),
-            Good = Good.anim("good"),
-            Caution = Caution.anim("caution"),
-            Over = Over.anim("over"),
-            Instagram = Instagram.anim("ig"),
-            YouTube = YouTube.anim("yt"),
-            Night = Night.anim("night"),
-        )
-    }
-}
-
+/**
+ * Day/Night switch in a single step: the palette flips at once (one recomposition, instead of
+ * springing ~35 colours and recomposing the whole app on every frame), and a veil of the old
+ * background dissolves away on top (a layer-alpha change only), so the change still glides.
+ */
 @Composable
 fun MindPillTheme(dark: Boolean = true, content: @Composable () -> Unit) {
-    val palette = animatedPalette(if (dark) NightPalette else DayPalette)
+    val palette = if (dark) NightPalette else DayPalette
+    val scheme = remember(palette) { palette.toColorScheme() }
+    val shown = remember { arrayOf(palette) }
+    val veil = remember(palette) {
+        val from = shown[0]
+        shown[0] = palette
+        ThemeVeil(from.Background, Animatable(if (from === palette) 0f else VEIL_START))
+    }
+    LaunchedEffect(veil) { veil.alpha.animateTo(0f, tween(VEIL_MS, easing = LinearOutSlowInEasing)) }
+
     CompositionLocalProvider(LocalMindPalette provides palette) {
-        MaterialTheme(colorScheme = palette.toColorScheme(), typography = typography) {
+        MaterialTheme(colorScheme = scheme, typography = typography) {
             // Default to the palette's text colour everywhere, even outside a Surface.
-            CompositionLocalProvider(LocalContentColor provides palette.TextPrimary, content = content)
+            CompositionLocalProvider(LocalContentColor provides palette.TextPrimary) {
+                Box {
+                    content()
+                    // Its own layer: the fade only changes the layer's alpha, nothing is redrawn.
+                    Box(Modifier.matchParentSize().graphicsLayer { alpha = veil.alpha.value }.background(veil.color))
+                }
+            }
         }
     }
 }
+
+private class ThemeVeil(val color: Color, val alpha: Animatable<Float, AnimationVector1D>)
+
+private const val VEIL_START = 0.9f
+private const val VEIL_MS = 340

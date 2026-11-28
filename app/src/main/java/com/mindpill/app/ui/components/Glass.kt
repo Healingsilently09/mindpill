@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +50,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
+import java.util.IdentityHashMap
 import java.util.function.Consumer
 
 /**
@@ -63,11 +65,16 @@ data class GlassBlur(val state: HazeState?, val enabled: Boolean) {
 
 val LocalGlassBlur = staticCompositionLocalOf { GlassBlur(state = null, enabled = false) }
 
-/** Blur layers: the ambient backdrop sits below the screen content; floating chrome sits above both. */
+/** Blur layers: the ambient backdrop is the only blur source; floating chrome sits above it. */
 object GlassLayer {
     const val BACKDROP = 0f
-    const val CONTENT = 1f
 }
+
+/**
+ * True while the surrounding page is on screen. Tabs stay composed while hidden (kept warm), so
+ * idle loops such as the mascot's bob read this and stop instead of ticking every frame.
+ */
+val LocalPageVisible = compositionLocalOf { true }
 
 private val CardBlur = 22.dp
 private val StrongBlur = 30.dp
@@ -90,50 +97,48 @@ fun rememberBlurAvailable(): Boolean {
 }
 
 /**
- * Frosted glass surface with soft elevation.
+ * Luminous frosted glass (iOS-style material).
  *
- * Default: crisp layered glass (tinted gradient body, top sheen, light-catching rim). There is no
- * live blur, so scrolling lists and screen transitions never re-blur anything; brushes are cached
- * per palette instead of being rebuilt on every recomposition.
+ * Layers, back to front: a light, translucent body that lets the backdrop glow through; a bright
+ * sheen falling from the top edge; and a specular rim that is brightest along the top. Regular
+ * (translucent) glass casts no drop shadow: a shadow would show through the body and muddy it, so
+ * depth comes from light, not darkness. [strong] glass (nav bar, dialogs) is dense enough to keep
+ * a soft [elevation] shadow.
  *
- * [live] = true: real-time backdrop blur (Haze, GPU RenderEffect) for the one static overlay that
- * floats above moving content, the navigation bar. It samples at half resolution with no noise,
- * and falls back to the tint when the device can't blur.
+ * Nothing here animates or re-blurs: brushes are built once per palette and shared by every card,
+ * so scrolling lists of cards is pure display-list replay.
+ *
+ * [live] = true: real-time backdrop blur (Haze, GPU RenderEffect) for the one overlay that floats
+ * over the app, the navigation bar. It samples only the static backdrop layer at half resolution
+ * with no noise, so it never re-renders while pages scroll or slide, and falls back to the tint
+ * when the device can't blur.
  */
 @Composable
 fun Modifier.glass(
     shape: Shape,
     strong: Boolean = false,
-    elevation: Dp = if (strong) 14.dp else 4.dp,
+    elevation: Dp = if (strong) 14.dp else 0.dp,
     live: Boolean = false,
 ): Modifier {
     val p = MindColors
     val blur = LocalGlassBlur.current
-    val brushes = remember(p, strong) { GlassBrushes(p, strong) }
-    val lifted = if (elevation > 0.dp) {
+    val brushes = GlassBrushes.of(p, strong)
+    val lifted = if (strong && elevation > 0.dp) {
         this.shadow(elevation, shape, clip = false, ambientColor = p.Shadow, spotColor = p.Shadow)
     } else {
         this
     }
     return if (live && blur.active) {
-        val style = remember(p, strong) {
-            HazeStyle(
-                backgroundColor = p.Background,
-                tint = HazeTint(if (strong) p.BlurTintStrong else p.BlurTint),
-                blurRadius = if (strong) StrongBlur else CardBlur,
-                noiseFactor = 0f,
-            )
-        }
         lifted
             .clip(shape)
-            .hazeEffect(state = blur.state!!, style = style) { inputScale = HazeInputScale.Fixed(0.5f) }
+            .hazeEffect(state = blur.state!!, style = brushes.hazeStyle) { inputScale = HazeInputScale.Fixed(0.5f) }
             .glassFinish(brushes, shape)
     } else {
         lifted.clip(shape).background(brushes.body, shape).glassFinish(brushes, shape)
     }
 }
 
-/** Gradient brushes for one palette + density, built once and reused across frames. */
+/** Brushes and blur style for one palette, built once and shared by every glass surface. */
 @Immutable
 private class GlassBrushes(palette: MindPalette, strong: Boolean) {
     val body: Brush = if (strong) {
@@ -141,13 +146,40 @@ private class GlassBrushes(palette: MindPalette, strong: Boolean) {
     } else {
         Brush.verticalGradient(listOf(palette.GlassTop, palette.GlassBottom))
     }
-    val sheen: Brush = Brush.verticalGradient(0f to palette.GlassSheen, 0.45f to Color.Transparent)
-    val rim: Brush = Brush.verticalGradient(listOf(palette.GlassRimTop, palette.GlassRimBottom))
+    // Light falling on the glass: bright at the top edge, gone by the middle.
+    val sheen: Brush = Brush.verticalGradient(
+        0f to palette.GlassSheen,
+        0.18f to palette.GlassSheen.copy(alpha = palette.GlassSheen.alpha * 0.45f),
+        0.55f to Color.Transparent,
+    )
+    // Specular rim: a crisp highlight on the top edge fading to a faint line at the bottom.
+    val rim: Brush = Brush.verticalGradient(
+        0f to palette.GlassRimTop,
+        0.35f to palette.GlassRimTop.copy(alpha = palette.GlassRimTop.alpha * 0.4f),
+        1f to palette.GlassRimBottom,
+    )
+    val hazeStyle = HazeStyle(
+        backgroundColor = palette.Background,
+        tint = HazeTint(if (strong) palette.BlurTintStrong else palette.BlurTint),
+        blurRadius = if (strong) StrongBlur else CardBlur,
+        noiseFactor = 0f,
+    )
+
+    companion object {
+        private val cache = IdentityHashMap<MindPalette, Array<GlassBrushes?>>(4)
+
+        /** Main-thread only (composition and drawing); palettes are a few shared constants. */
+        fun of(palette: MindPalette, strong: Boolean): GlassBrushes {
+            val slots = cache.getOrPut(palette) { arrayOfNulls(2) }
+            val i = if (strong) 1 else 0
+            return slots[i] ?: GlassBrushes(palette, strong).also { slots[i] = it }
+        }
+    }
 }
 
 /** Pill-matched glass tint for callers outside composition. */
 fun Modifier.glassTint(palette: MindPalette, shape: Shape, strong: Boolean = false): Modifier {
-    val brushes = GlassBrushes(palette, strong)
+    val brushes = GlassBrushes.of(palette, strong)
     return this.clip(shape).background(brushes.body, shape).glassFinish(brushes, shape)
 }
 

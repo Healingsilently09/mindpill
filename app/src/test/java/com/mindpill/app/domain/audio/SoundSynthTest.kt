@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -13,12 +14,6 @@ class SoundSynthTest {
     private fun channel(pcm: Pcm, ch: Int) = ShortArray(pcm.frames) { pcm.samples[it * pcm.channels + ch] }
 
     private fun zeroCrossings(s: ShortArray): Int = (1 until s.size).count { (s[it - 1] < 0) != (s[it] < 0) }
-
-    /** The jump from the last sample back to the first, versus the typical step inside the loop. */
-    private fun seamRatio(s: ShortArray): Double {
-        val meanStep = (1 until s.size).sumOf { abs(s[it] - s[it - 1]).toDouble() } / (s.size - 1)
-        return abs(s[0] - s[s.size - 1]) / meanStep.coerceAtLeast(1.0)
-    }
 
     /** For pure tones: the wrap-around step is no bigger than the largest step inside the loop. */
     private fun seamWithinMaxStep(s: ShortArray): Boolean {
@@ -48,27 +43,16 @@ class SoundSynthTest {
         assertTrue(seamWithinMaxStep(channel(focus, 0)) && seamWithinMaxStep(channel(focus, 1)))
     }
 
-    @Test fun `nature loops are twelve seconds, seamless, and never clip`() {
+    @Test fun `every tone renders the same way each time`() {
+        Soundscape.tones.forEach { s -> assertArrayEquals(s.name, SoundSynth.render(s).samples, SoundSynth.render(s).samples) }
+    }
+
+    @Test fun `nature sounds are never synthesised on the device`() {
         Soundscape.nature.forEach { s ->
-            val pcm = SoundSynth.render(s)
-            assertEquals(s.name, SoundSynth.NATURE_RATE * SoundSynth.NATURE_SECONDS, pcm.frames)
-            val peak = pcm.samples.maxOf { abs(it.toInt()) }
-            assertTrue("${s.name} peak $peak", peak in 1_000..(Short.MAX_VALUE * 0.65).toInt())
-            assertTrue("${s.name} seam ${seamRatio(pcm.samples)}", seamRatio(pcm.samples) <= 4.0)
+            assertThrows(IllegalArgumentException::class.java) { SoundSynth.render(s) }
+            assertEquals("nature_${s.name.lowercase()}", s.loopName)
         }
-    }
-
-    @Test fun `every sound renders the same way each time`() {
-        Soundscape.entries.forEach { s -> assertArrayEquals(s.name, SoundSynth.render(s).samples, SoundSynth.render(s).samples) }
-    }
-
-    @Test fun `loopify cross-fades the tail into the head`() {
-        val ramp = FloatArray(1_100) { it.toFloat() }
-        val loop = SoundSynth.loopify(ramp, fade = 100)
-        assertEquals(1_000, loop.size)
-        assertEquals(1_000f, loop[0], 0.01f)          // starts on the tail's value...
-        assertEquals(loop[999], 999f, 0.01f)          // ...which continues from the end
-        assertTrue(loop[50] in 50f..1_050f)
+        assertTrue(Soundscape.tones.all { it.loopName == null })
     }
 
     @Test fun `catalog has seven tones and five nature sounds with wellness-only labels`() {

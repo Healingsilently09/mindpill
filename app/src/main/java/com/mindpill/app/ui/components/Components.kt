@@ -43,6 +43,7 @@ import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -140,18 +141,9 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.dp, animate: Boolean = true) {
     val glow = MindColors.Amber
-    val transition = rememberInfiniteTransition(label = "brain")
-    // Idle loops are periodic by nature, so they use eased cycles; one-off changes use springs.
-    val bob = transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "bob",
-    )
-    val wobble = transition.animateFloat(
-        initialValue = -1f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(if (mood == BrainMood.DIZZY) 420 else 1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "wobble",
-    )
+    // Only loop while the page is actually on screen (hidden tabs stay composed but go still).
+    val live = animate && LocalPageVisible.current
+    val motion = if (live) rememberIdleMotion(mood) else null
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             drawCircle(
@@ -173,21 +165,40 @@ fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.d
                 modifier = Modifier
                     .size(size * 0.82f)
                     .graphicsLayer {
-                        val phase = if (animate) bob.value else 0.5f
+                        val phase = motion?.bob?.value ?: 0.5f
                         translationY = (phase - 0.5f) * 10f * density
                         val s = 0.97f + phase * 0.05f
                         scaleX = s
                         scaleY = s
-                        rotationZ = when {
-                            !animate -> 0f
-                            m == BrainMood.DIZZY -> wobble.value * 9f
-                            m == BrainMood.WORRIED -> wobble.value * 3f
+                        val wobble = motion?.wobble?.value ?: 0f
+                        rotationZ = when (m) {
+                            BrainMood.DIZZY -> wobble * 9f
+                            BrainMood.WORRIED -> wobble * 3f
                             else -> 0f
                         }
                     },
             )
         }
     }
+}
+
+private class IdleMotion(val bob: State<Float>, val wobble: State<Float>)
+
+/** Idle loops are periodic by nature, so they use eased cycles; one-off changes use springs. */
+@Composable
+private fun rememberIdleMotion(mood: BrainMood): IdleMotion {
+    val transition = rememberInfiniteTransition(label = "brain")
+    val bob = transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "bob",
+    )
+    val wobble = transition.animateFloat(
+        initialValue = -1f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(if (mood == BrainMood.DIZZY) 420 else 1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "wobble",
+    )
+    return remember(bob, wobble) { IdleMotion(bob, wobble) }
 }
 
 /** Circular progress ring with a gradient arc that springs to new values. */

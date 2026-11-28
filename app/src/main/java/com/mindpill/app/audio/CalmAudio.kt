@@ -13,8 +13,10 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.IBinder
+import androidx.annotation.RawRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -39,8 +41,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -114,54 +114,57 @@ object CalmAudio {
     }
 }
 
-/**
- * Synthesises each sound once. Nature loops are cached to app storage ("pre-baked") so later plays
- * just read a file; tones are tiny and rendered on the fly.
- */
-class SoundBank(private val context: Context) {
+/** Tones are tiny pure sine loops, rendered once per play and kept in memory. */
+class ToneBank {
     private val memory = HashMap<Soundscape, Pcm>()
 
     suspend fun load(sound: Soundscape): Pcm = memory[sound] ?: withContext(Dispatchers.Default) {
-        val pcm = if (sound.layer == SoundLayer.NATURE) readOrBake(sound) else SoundSynth.render(sound)
-        pcm.also { memory[sound] = it }
+        SoundSynth.render(sound).also { memory[sound] = it }
     }
 
     fun clear() = memory.clear()
+}
 
-    private fun readOrBake(sound: Soundscape): Pcm {
-        val file = File(context.filesDir, "soundscapes/${sound.name.lowercase()}_v$VERSION.pcm")
-        val expected = SoundSynth.NATURE_RATE * SoundSynth.NATURE_SECONDS
-        if (file.length() == expected * 2L) {
-            runCatching {
-                val shorts = ShortArray(expected)
-                ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
-                return Pcm(shorts, SoundSynth.NATURE_RATE, 1)
-            }
-        }
-        val pcm = SoundSynth.render(sound)
-        runCatching {
-            file.parentFile?.mkdirs()
-            val bytes = ByteBuffer.allocate(pcm.samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            bytes.asShortBuffer().put(pcm.samples)
-            file.writeBytes(bytes.array())
-        }
-        return pcm
+/** The bundled, pre-baked nature loop for a sound (see tools/soundscapes/generate.py). */
+@get:RawRes
+val Soundscape.loopRes: Int
+    get() = when (this) {
+        Soundscape.RAIN -> R.raw.nature_rain
+        Soundscape.WATERFALL -> R.raw.nature_waterfall
+        Soundscape.WIND -> R.raw.nature_wind
+        Soundscape.BIRDS -> R.raw.nature_birds
+        Soundscape.BROWN_NOISE -> R.raw.nature_brown_noise
+        else -> error("$this is a tone, not a nature loop")
     }
 
-    private companion object {
-        const val VERSION = 1
+/** One playing layer of the mix. */
+interface LayerPlayer {
+    val volume: Float
+    fun start()
+    fun setVolume(v: Float)
+    fun release()
+}
+
+/** A short stepped fade (a few dozen volume changes, then it stops). */
+suspend fun LayerPlayer.fadeTo(target: Float, durationMs: Long = 320) {
+    val steps = 12
+    val from = volume
+    for (i in 1..steps) {
+        setVolume(from + (target - from) * i / steps)
+        delay(durationMs / steps)
     }
 }
 
+private val MEDIA_ATTRIBUTES: AudioAttributes =
+    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+
 /**
- * One seamless loop on a static AudioTrack: the PCM is written once and the system mixer repeats
- * it forever (loop points), so the app does no work while it plays.
+ * One seamless tone loop on a static AudioTrack: the PCM is written once and the system mixer
+ * repeats it forever (loop points), so the app does no work while it plays.
  */
-class LoopPlayer(pcm: Pcm) {
+class LoopPlayer(pcm: Pcm) : LayerPlayer {
     private val track: AudioTrack = AudioTrack.Builder()
-        .setAudioAttributes(
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
-        )
+        .setAudioAttributes(MEDIA_ATTRIBUTES)
         .setAudioFormat(
             AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -173,7 +176,7 @@ class LoopPlayer(pcm: Pcm) {
         .setBufferSizeInBytes(pcm.samples.size * 2)
         .build()
 
-    var volume: Float = 0f
+    override var volume: Float = 0f
         private set
 
     init {
@@ -181,39 +184,128 @@ class LoopPlayer(pcm: Pcm) {
         track.setLoopPoints(0, pcm.frames, -1)
     }
 
-    fun start() {
+    override fun start() {
         setVolume(0f)
         track.play()
     }
 
-    fun setVolume(v: Float) {
+    override fun setVolume(v: Float) {
         volume = v
         track.setVolume(v)
     }
 
-    /** A short stepped fade (a few dozen volume changes, then it stops). */
-    suspend fun fadeTo(target: Float, durationMs: Long = 320) {
-        val steps = 12
-        val from = volume
-        for (i in 1..steps) {
-            setVolume(from + (target - from) * i / steps)
-            delay(durationMs / steps)
-        }
-    }
-
-    fun release() {
+    override fun release() {
         runCatching { track.stop() }
         track.release()
+    }
+}
+
+/**
+ * A bundled 90 s stereo OGG loop, decoded by the platform media framework (no app-side DSP, ~1%
+ * CPU). Two players are chained with [MediaPlayer.setNextMediaPlayer], the platform's gapless
+ * hand-over, so the end of one pass flows into the next with no gap or click; the loop itself is
+ * built to be seamless.
+ */
+class NatureLoopPlayer private constructor(
+    private val context: Context,
+    @RawRes private val res: Int,
+    private var current: MediaPlayer,
+) : LayerPlayer {
+    private var next: MediaPlayer? = null
+    private var released = false
+
+    override var volume: Float = 0f
+        private set
+
+    override fun start() {
+        current.setVolume(0f, 0f)
+        current.start()
+        queueNext()
+    }
+
+    /**
+     * Prepares the next pass in the background (async prepare: never blocks the UI thread) and
+     * hands over to it gaplessly when this one ends.
+     */
+    private fun queueNext() {
+        if (released) return
+        val upcoming = runCatching { newPlayer(context, res) }.getOrNull()
+        if (upcoming == null) {
+            current.isLooping = true // fall back to the framework loop
+            return
+        }
+        next = upcoming
+        upcoming.setOnPreparedListener { prepared ->
+            if (released || next !== prepared) return@setOnPreparedListener
+            prepared.setVolume(volume, volume)
+            if (runCatching { current.setNextMediaPlayer(prepared) }.isFailure) {
+                prepared.release()
+                next = null
+                current.isLooping = true
+                return@setOnPreparedListener
+            }
+            current.setOnCompletionListener { finished ->
+                finished.release()
+                if (released) return@setOnCompletionListener
+                current = prepared
+                next = null
+                queueNext()
+            }
+        }
+        upcoming.prepareAsync()
+    }
+
+    override fun setVolume(v: Float) {
+        volume = v
+        runCatching { current.setVolume(v, v) }
+        runCatching { next?.setVolume(v, v) }
+    }
+
+    override fun release() {
+        released = true
+        listOfNotNull(current, next).forEach { p ->
+            runCatching { p.setOnCompletionListener(null) }
+            runCatching { p.stop() }
+            p.release()
+        }
+        next = null
+    }
+
+    companion object {
+        /** Prepares the loop off the main thread; null if the file can't be opened. */
+        suspend fun open(context: Context, sound: Soundscape): NatureLoopPlayer? = withContext(Dispatchers.IO) {
+            val player = runCatching { newPlayer(context, sound.loopRes) }.getOrNull() ?: return@withContext null
+            if (runCatching { player.prepare() }.isFailure) {
+                player.release()
+                return@withContext null
+            }
+            NatureLoopPlayer(context, sound.loopRes, player)
+        }
+
+        /** OGG is stored uncompressed in the APK, so the decoder reads it straight from the file. */
+        private fun newPlayer(context: Context, @RawRes res: Int): MediaPlayer {
+            val player = MediaPlayer()
+            try {
+                player.setAudioAttributes(MEDIA_ATTRIBUTES)
+                context.resources.openRawResourceFd(res).use { afd ->
+                    player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                }
+            } catch (e: Exception) {
+                player.release()
+                throw e
+            }
+            return player
+        }
     }
 }
 
 /** Plays the current mix while it is playing; otherwise it does not exist. */
 class CalmAudioService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var bank: SoundBank
-    private var tonePlayer: LoopPlayer? = null
+    private val tones = ToneBank()
+    private var tonePlayer: LayerPlayer? = null
     private var toneSound: Soundscape? = null
-    private var naturePlayer: LoopPlayer? = null
+    private var naturePlayer: LayerPlayer? = null
     private var natureSound: Soundscape? = null
     private var focusRequest: AudioFocusRequest? = null
     private var sleepJob: Job? = null
@@ -223,8 +315,8 @@ class CalmAudioService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        bank = SoundBank(applicationContext)
         ensureChannel()
+        dropLegacyCache()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
         val ok = runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, build(CalmAudio.state.value), type) }.isSuccess
         if (!ok) {
@@ -264,21 +356,23 @@ class CalmAudioService : Service() {
         runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, build(s)) }
     }
 
-    private suspend fun startLayer(sound: Soundscape, volume: Float): LoopPlayer? {
+    private suspend fun startLayer(sound: Soundscape, volume: Float): LayerPlayer? {
         CalmAudio.setLoading(true)
-        val pcm = try {
-            bank.load(sound)
+        val player = try {
+            when (sound.layer) {
+                SoundLayer.TONE -> runCatching { LoopPlayer(tones.load(sound)) }.getOrNull()
+                SoundLayer.NATURE -> NatureLoopPlayer.open(applicationContext, sound)
+            }
         } finally {
             CalmAudio.setLoading(false)
-        }
-        val player = runCatching { LoopPlayer(pcm) }.getOrNull() ?: return null
+        } ?: return null
         player.start()
         scope.launch { player.fadeTo(volume) }
         return player
     }
 
     /** Fades out and releases an old layer without blocking the new one. */
-    private fun swap(old: LoopPlayer?, detach: () -> Unit) {
+    private fun swap(old: LayerPlayer?, detach: () -> Unit) {
         detach()
         old ?: return
         scope.launch {
@@ -327,7 +421,7 @@ class CalmAudioService : Service() {
         natureSound = null
         focusRequest?.let { getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
         focusRequest = null
-        bank.clear()
+        tones.clear()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -337,6 +431,11 @@ class CalmAudioService : Service() {
         focusRequest?.let { getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
         scope.cancel()
         super.onDestroy()
+    }
+
+    /** Older versions synthesised nature sounds on the device and cached them here. */
+    private fun dropLegacyCache() {
+        scope.launch(Dispatchers.IO) { runCatching { File(filesDir, "soundscapes").deleteRecursively() } }
     }
 
     private fun ensureChannel() {

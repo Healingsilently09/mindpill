@@ -3,21 +3,22 @@ package com.mindpill.app.ui
 import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material3.ripple
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,44 +43,52 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import com.mindpill.app.appContainer
 import com.mindpill.app.ui.components.GlassBackground
 import com.mindpill.app.ui.components.GlassBlur
-import com.mindpill.app.ui.components.GlassLayer
 import com.mindpill.app.ui.components.LocalGlassBlur
 import com.mindpill.app.ui.components.LocalLockPin
+import com.mindpill.app.ui.components.LocalPageVisible
 import com.mindpill.app.ui.components.fluidPress
 import com.mindpill.app.ui.components.glass
-import com.mindpill.app.ui.components.glassSource
 import com.mindpill.app.ui.components.rememberBlurAvailable
-import dev.chrisbanes.haze.HazeState
 import com.mindpill.app.ui.screens.AlarmSettingsScreen
 import com.mindpill.app.ui.screens.BattleScreen
+import com.mindpill.app.ui.screens.BlocksScreen
 import com.mindpill.app.ui.screens.CalmScreen
 import com.mindpill.app.ui.screens.ClockScreen
-import com.mindpill.app.ui.screens.BlocksScreen
 import com.mindpill.app.ui.screens.OnboardingScreen
 import com.mindpill.app.ui.screens.ProgressScreen
 import com.mindpill.app.ui.screens.SettingsScreen
@@ -87,19 +96,19 @@ import com.mindpill.app.ui.screens.TodayScreen
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.ui.theme.MindMotion
 import com.mindpill.app.ui.theme.MindPillTheme
+import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.launch
 
-private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
-    TODAY("today", "Today", Icons.Rounded.Today),
-    BLOCKS("blocks", "Blocks", Icons.Rounded.Lock),
-    BATTLE("battle", "Battle", Icons.Rounded.EmojiEvents),
-    PROGRESS("progress", "Progress", Icons.Rounded.Insights),
-    CLOCK("clock", "Clock", Icons.Rounded.Alarm),
+private enum class Tab(val label: String, val icon: ImageVector) {
+    TODAY("Today", Icons.Rounded.Today),
+    BLOCKS("Blocks", Icons.Rounded.Lock),
+    BATTLE("Battle", Icons.Rounded.EmojiEvents),
+    PROGRESS("Progress", Icons.Rounded.Insights),
+    CLOCK("Clock", Icons.Rounded.Alarm),
 }
 
-private const val SETTINGS = "settings"
-private const val ONBOARDING = "onboarding"
-private const val ALARM_SETTINGS = "alarm_settings"
-private const val CALM = "calm"
+/** Full-screen pages pushed over the tabs. */
+private enum class Screen { SETTINGS, CALM, ALARM_SETTINGS, ONBOARDING }
 
 @Composable
 fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
@@ -116,9 +125,9 @@ fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
       CompositionLocalProvider(LocalGlassBlur provides GlassBlur(hazeState, blurAvailable)) {
         GlassBackground {
             val loaded = settings ?: return@GlassBackground
-            val start = remember { if (loaded.onboardingDone) Tab.TODAY.route else ONBOARDING }
+            val firstRun = remember { !loaded.onboardingDone }
             CompositionLocalProvider(LocalLockPin provides loaded.lockPinHash) {
-                AppNavigation(start, openClockRequest, openCalmRequest)
+                AppNavigation(firstRun, openClockRequest, openCalmRequest)
             }
         }
       }
@@ -140,89 +149,228 @@ private fun SystemBarsFor(dark: Boolean) {
     }
 }
 
-// Snappy, transform-only screen transitions (GPU fade/scale/slide on a stiff spring, ~200-240 ms).
-// No blur or offscreen effects during navigation, so frames stay smooth on mid-range GPUs.
-private val tabEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    fadeIn(MindMotion.screen()) + scaleIn(MindMotion.screen(), initialScale = 0.98f)
-}
-private val tabExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    fadeOut(MindMotion.screen())
-}
-private val pushEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    slideInHorizontally(MindMotion.screenOffset) { it / 8 } + fadeIn(MindMotion.screen())
-}
-private val pushPopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    slideOutHorizontally(MindMotion.screenOffset) { it / 8 } + fadeOut(MindMotion.screen())
-}
+private fun stackSaver() = listSaver<SnapshotStateList<Screen>, String>(
+    save = { stack -> stack.map { it.name } },
+    restore = { names -> names.map(Screen::valueOf).toMutableStateList() },
+)
 
+/**
+ * Navigation without fades: the five tabs stay composed side by side (kept warm, so switching never
+ * builds a screen), and pushed pages slide in over them edge to edge. Pages
+ * are transparent over the shared backdrop, so nothing ever dims or flashes the background.
+ */
 @Composable
-private fun AppNavigation(start: String, openClockRequest: Int, openCalmRequest: Int) {
-    val nav = rememberNavController()
+private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequest: Int) {
+    val scope = rememberCoroutineScope()
+    val tabs = rememberTabsState()
+    val stack = rememberSaveable(saver = stackSaver()) {
+        mutableStateListOf<Screen>().apply { if (firstRun) add(Screen.ONBOARDING) }
+    }
+    // The tabs are only built once the first-run wizard is finished.
+    var tabsReady by rememberSaveable { mutableStateOf(!firstRun) }
+
+    fun push(screen: Screen) {
+        if (stack.lastOrNull() != screen) stack.add(screen)
+    }
+    val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+
     // Opened from a clock notification (alarm reminder, timer, missed alarm): jump to the Clock tab.
     LaunchedEffect(openClockRequest) {
-        if (openClockRequest > 0 && start != ONBOARDING) {
-            nav.navigate(Tab.CLOCK.route) {
-                popUpTo(Tab.TODAY.route) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
+        if (openClockRequest > 0 && tabsReady) {
+            stack.clear()
+            tabs.select(Tab.CLOCK.ordinal, animate = false)
         }
     }
-    val entry by nav.currentBackStackEntryAsState()
-    val route = entry?.destination?.route
-    val openSettings = { nav.navigate(SETTINGS) { launchSingleTop = true } }
-    val openCalm = { nav.navigate(CALM) { launchSingleTop = true } }
     // Opened from the Focus & Calm notification.
     LaunchedEffect(openCalmRequest) {
-        if (openCalmRequest > 0 && start != ONBOARDING) openCalm()
+        if (openCalmRequest > 0 && tabsReady) push(Screen.CALM)
     }
 
-    Scaffold(
-        containerColor = Color.Transparent,
-        contentColor = MindColors.TextPrimary,
-        bottomBar = { if (Tab.entries.any { it.route == route }) GlassNavBar(nav, route) },
-    ) { padding ->
-        NavHost(
-            nav,
-            startDestination = start,
-            // Screen content is the middle blur layer: the nav bar above blurs it live.
-            modifier = Modifier.padding(padding).glassSource(GlassLayer.CONTENT),
-            enterTransition = tabEnter,
-            exitTransition = tabExit,
-            popEnterTransition = tabEnter,
-            popExitTransition = tabExit,
-        ) {
-            composable(Tab.TODAY.route) { TodayScreen(onSettings = openSettings, onSetup = { nav.navigate(ONBOARDING) }, onOpenCalm = openCalm) }
-            composable(Tab.BLOCKS.route) { BlocksScreen(onSettings = openSettings) }
-            composable(Tab.BATTLE.route) { BattleScreen(onSettings = openSettings) }
-            composable(Tab.PROGRESS.route) { ProgressScreen(onSettings = openSettings) }
-            composable(Tab.CLOCK.route) {
-                ClockScreen(onSettings = openSettings, onAlarmSettings = { nav.navigate(ALARM_SETTINGS) { launchSingleTop = true } })
-            }
-            composable(CALM, enterTransition = pushEnter, popExitTransition = pushPopExit) {
-                CalmScreen(onBack = { nav.popBackStack() })
-            }
-            composable(ALARM_SETTINGS, enterTransition = pushEnter, popExitTransition = pushPopExit) {
-                AlarmSettingsScreen(onBack = { nav.popBackStack() })
-            }
-            composable(SETTINGS, enterTransition = pushEnter, popExitTransition = pushPopExit) {
-                SettingsScreen(onBack = { nav.popBackStack() }, onRunWizard = { nav.navigate(ONBOARDING) })
-            }
-            composable(ONBOARDING, enterTransition = pushEnter, popExitTransition = pushPopExit) {
-                OnboardingScreen(onDone = {
-                    nav.navigate(Tab.TODAY.route) {
-                        popUpTo(nav.graph.id) { inclusive = true }
-                        launchSingleTop = true
+    val transition = updateTransition(stack.toList(), label = "stack")
+    // 0 = tabs on screen, 1 = tabs slid fully off to the left under a pushed page.
+    val covered by transition.animateFloat({ MindMotion.screen(0.001f) }, label = "covered") { if (it.isEmpty()) 0f else 1f }
+
+    Box(Modifier.fillMaxSize()) {
+        if (tabsReady) {
+            MainTabs(
+                tabs = tabs,
+                visible = stack.isEmpty(),
+                onSettings = { push(Screen.SETTINGS) },
+                onSetup = { push(Screen.ONBOARDING) },
+                onOpenCalm = { push(Screen.CALM) },
+                onAlarmSettings = { push(Screen.ALARM_SETTINGS) },
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = -covered * size.width
+                        // Fully covered: skip drawing it at all (no mid-transition fade).
+                        alpha = if (covered >= 0.999f) 0f else 1f
                     }
-                })
+                    .then(if (stack.isEmpty()) Modifier else Modifier.clearAndSetSemantics { }),
+            )
+        }
+
+        val saved = rememberSaveableStateHolder()
+        transition.AnimatedContent(
+            transitionSpec = { stackSlide() },
+            contentKey = { it.lastOrNull() },
+        ) { target ->
+            when (val top = target.lastOrNull()) {
+                null -> Box(Modifier.fillMaxSize())
+                else -> saved.SaveableStateProvider(top.name) {
+                    PushedScreen(
+                        screen = top,
+                        onBack = pop,
+                        onRunWizard = { push(Screen.ONBOARDING) },
+                        onAlarmSettings = { push(Screen.ALARM_SETTINGS) },
+                        onOnboardingDone = {
+                            tabsReady = true
+                            stack.clear()
+                            scope.launch { tabs.select(Tab.TODAY.ordinal, animate = false) }
+                        },
+                    )
+                }
             }
         }
+        // Forget a page's scroll position etc. once it is popped (like a back stack would).
+        LaunchedEffect(transition.currentState, transition.targetState) {
+            if (!transition.isRunning) {
+                Screen.entries.filter { it !in stack }.forEach { saved.removeState(it.name) }
+            }
+        }
+    }
+
+    // Back: pop a pushed page; never pop the first-run wizard off an empty app.
+    BackHandler(enabled = stack.isNotEmpty() && (tabsReady || stack.size > 1)) { pop() }
+}
+
+/** Push = new page in from the right while the old one leaves left; pop is the mirror image. */
+private fun AnimatedContentTransitionScope<List<Screen>>.stackSlide(): ContentTransform {
+    val forward = targetState.size >= initialState.size
+    val enter: EnterTransition = slideInHorizontally(MindMotion.screenOffset) { w -> if (forward) w else -w }
+    val exit: ExitTransition = slideOutHorizontally(MindMotion.screenOffset) { w -> if (forward) -w else w }
+    return enter togetherWith exit
+}
+
+@Composable
+private fun PushedScreen(
+    screen: Screen,
+    onBack: () -> Unit,
+    onRunWizard: () -> Unit,
+    onAlarmSettings: () -> Unit,
+    onOnboardingDone: () -> Unit,
+) {
+    when (screen) {
+        Screen.SETTINGS -> SettingsScreen(onBack = onBack, onRunWizard = onRunWizard)
+        Screen.CALM -> CalmScreen(onBack = onBack)
+        Screen.ALARM_SETTINGS -> AlarmSettingsScreen(onBack = onBack)
+        Screen.ONBOARDING -> OnboardingScreen(onDone = onOnboardingDone)
     }
 }
 
-/** Floating frosted navigation bar; the selected tab's pill springs in. */
+/**
+ * The five tabs, all kept composed and laid out (pre-warmed), so switching never builds a screen.
+ * A switch is one directional slide between the two pages involved, even for distant tabs; the
+ * slide is read in the graphics layer only, so the pages themselves don't recompose. Hidden pages
+ * are moved off screen and not drawn.
+ */
+@Stable
+private class TabsState(initial: Int) {
+    var current by mutableIntStateOf(initial)
+        private set
+    var previous by mutableIntStateOf(initial)
+        private set
+    val progress = Animatable(1f)
+
+    suspend fun select(index: Int, animate: Boolean = true) {
+        if (index == current) return
+        // Interrupted mid-slide: continue from whichever page is mostly on screen.
+        previous = if (progress.value < 0.5f) previous else current
+        current = index
+        if (animate) {
+            progress.snapTo(0f)
+            progress.animateTo(1f, MindMotion.screen(0.001f))
+        } else {
+            progress.snapTo(1f)
+        }
+    }
+
+    companion object {
+        val Saver: Saver<TabsState, Int> = Saver(save = { it.current }, restore = { TabsState(it) })
+    }
+}
+
 @Composable
-private fun GlassNavBar(nav: NavHostController, route: String?) {
+private fun rememberTabsState(): TabsState = rememberSaveable(saver = TabsState.Saver) { TabsState(Tab.TODAY.ordinal) }
+
+@Composable
+private fun MainTabs(
+    tabs: TabsState,
+    visible: Boolean,
+    onSettings: () -> Unit,
+    onSetup: () -> Unit,
+    onOpenCalm: () -> Unit,
+    onAlarmSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val select: (Tab) -> Unit = { tab -> scope.launch { tabs.select(tab.ordinal) } }
+    Scaffold(
+        modifier = modifier,
+        containerColor = Color.Transparent,
+        contentColor = MindColors.TextPrimary,
+        bottomBar = { GlassNavBar(tabs.current, select) },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            Tab.entries.forEach { tab ->
+                val index = tab.ordinal
+                val shown = index == tabs.current
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = tabs.progress.value
+                            val dir = if (tabs.current >= tabs.previous) 1f else -1f
+                            when {
+                                index == tabs.current -> {
+                                    translationX = dir * (1f - p) * size.width
+                                    alpha = 1f
+                                }
+                                index == tabs.previous && p < 1f -> {
+                                    translationX = -dir * p * size.width
+                                    alpha = 1f
+                                }
+                                else -> {
+                                    // Parked off screen: not drawn and never hit by touches.
+                                    translationX = 2f * size.width
+                                    alpha = 0f
+                                }
+                            }
+                        }
+                        .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
+                ) {
+                    CompositionLocalProvider(LocalPageVisible provides (visible && shown)) {
+                        when (tab) {
+                            Tab.TODAY -> TodayScreen(onSettings = onSettings, onSetup = onSetup, onOpenCalm = onOpenCalm)
+                            Tab.BLOCKS -> BlocksScreen(onSettings = onSettings)
+                            Tab.BATTLE -> BattleScreen(onSettings = onSettings)
+                            Tab.PROGRESS -> ProgressScreen(onSettings = onSettings)
+                            Tab.CLOCK -> ClockScreen(onSettings = onSettings, onAlarmSettings = onAlarmSettings)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Back from another tab returns to Today first, as before (only while no page covers the tabs).
+    BackHandler(enabled = visible && tabs.current != Tab.TODAY.ordinal) { select(Tab.TODAY) }
+}
+
+/**
+ * Floating frosted navigation bar. It only ever sits over the static backdrop (content ends above
+ * it), so its live blur never has to re-render while pages scroll or slide.
+ */
+@Composable
+private fun GlassNavBar(selected: Int, onSelect: (Tab) -> Unit) {
     Row(
         Modifier
             .navigationBarsPadding()
@@ -235,14 +383,7 @@ private fun GlassNavBar(nav: NavHostController, route: String?) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Tab.entries.forEach { tab ->
-            val selected = route == tab.route
-            NavItem(tab, selected, Modifier.weight(1f)) {
-                nav.navigate(tab.route) {
-                    popUpTo(Tab.TODAY.route) { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
-                }
-            }
+            NavItem(tab, selected == tab.ordinal, Modifier.weight(1f)) { onSelect(tab) }
         }
     }
 }
@@ -250,10 +391,10 @@ private fun GlassNavBar(nav: NavHostController, route: String?) {
 @Composable
 private fun NavItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val p = MindColors
+    // One spring drives the pill, the icon tint and the label colour together.
     val indicator by animateFloatAsState(if (selected) 1f else 0f, MindMotion.bouncy(0.001f), label = "indicator")
-    val iconTint by animateColorAsState(if (selected) p.OnAmber else p.TextSecondary, MindMotion.quick(), label = "tint")
-    val labelColor by animateColorAsState(if (selected) p.Accent else p.TextSecondary, MindMotion.quick(), label = "label")
     val interaction = remember { MutableInteractionSource() }
+    val t = indicator.coerceIn(0f, 1f)
     Column(
         modifier
             .fillMaxHeight()
@@ -275,12 +416,12 @@ private fun NavItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: ()
                     .clip(RoundedCornerShape(15.dp))
                     .background(p.Amber),
             )
-            Icon(tab.icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+            Icon(tab.icon, contentDescription = null, tint = lerp(p.TextSecondary, p.OnAmber, t), modifier = Modifier.size(22.dp))
         }
         Text(
             tab.label,
             style = MaterialTheme.typography.labelMedium,
-            color = labelColor,
+            color = lerp(p.TextSecondary, p.Accent, t),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             modifier = Modifier.padding(top = 2.dp),
         )

@@ -1,6 +1,7 @@
 package com.mindpill.app.service
 
 import android.animation.Animator
+import android.animation.TimeInterpolator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Dialog
@@ -13,7 +14,6 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
-import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.annotation.LayoutRes
 import androidx.annotation.RequiresApi
@@ -31,8 +31,11 @@ import kotlin.math.roundToInt
  * devices, Battery Saver) it falls back to a denser frosted tint and switches back live when the
  * system re-enables blur. Only the background is blurred: the content on top stays crisp.
  *
- * Motion is transform-only on a hardware layer: a 180 ms fade + scale in/out (the blur ramps with
- * it so it never pops) and a short overshoot snap to the nearest screen edge after a drag.
+ * Motion is transform-only (scale + a short slide on the decor view; no alpha, no window animation):
+ * the pill grows in from its centre with a slight overshoot and shrinks away on exit, and after a
+ * drag it snaps to the nearest screen edge. The system blur region follows the view's transform,
+ * so the blur radius is set once and never touched per frame (each change is a compositor
+ * transaction, which is what used to make the reveal stutter).
  */
 class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
 
@@ -44,6 +47,8 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
     private val edgeMarginPx = (EDGE_MARGIN_DP * metrics.density).roundToInt()
     private var blurListener: Consumer<Boolean>? = null
     private var blurActive = false
+    private var glassApplied = false
+    private val slidePx = SLIDE_DP * metrics.density
     private var reveal = 1f
     private var revealAnimator: ValueAnimator? = null
     private var snapAnimator: ValueAnimator? = null
@@ -71,13 +76,13 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
         applyGlass(isBlurAvailable())
     }
 
-    /** Shows the pill at the given position with a quick fade + scale in. False if the system refused. */
+    /** Shows the pill at the given position, growing in from its centre. False if the system refused. */
     fun show(x: Int, y: Int): Boolean = runCatching {
         moveTo(x, y)
         setReveal(0f)
         dialog.show()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) listenForBlurChanges()
-        animateReveal(to = 1f, interpolator = DecelerateInterpolator()) {}
+        animateReveal(to = 1f, duration = REVEAL_IN_MS, interpolator = OvershootInterpolator(1.1f)) {}
     }.isSuccess
 
     fun moveTo(x: Int, y: Int) {
@@ -123,11 +128,11 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
         snapAnimator = null
     }
 
-    /** Fades and scales out, then removes the window. */
+    /** Shrinks away, then removes the window. */
     fun dismissAnimated() {
         if (dismissed) return
         cancelSnap()
-        animateReveal(to = 0f, interpolator = AccelerateInterpolator()) { dismiss() }
+        animateReveal(to = 0f, duration = REVEAL_OUT_MS, interpolator = AccelerateInterpolator()) { dismiss() }
     }
 
     /** Removes the window immediately. */
@@ -140,12 +145,10 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
         runCatching { dialog.dismiss() }
     }
 
-    private fun animateReveal(to: Float, interpolator: android.animation.TimeInterpolator, onEnd: () -> Unit) {
+    private fun animateReveal(to: Float, duration: Long, interpolator: TimeInterpolator, onEnd: () -> Unit) {
         revealAnimator?.cancel()
-        val decor = window.decorView
-        decor.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         revealAnimator = ValueAnimator.ofFloat(reveal, to).apply {
-            duration = REVEAL_MS
+            this.duration = duration
             this.interpolator = interpolator
             addUpdateListener { setReveal(it.animatedValue as Float) }
             addListener(object : AnimatorListenerAdapter() {
@@ -154,7 +157,6 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
                     cancelled = true
                 }
                 override fun onAnimationEnd(animation: Animator) {
-                    decor.setLayerType(View.LAYER_TYPE_NONE, null)
                     if (!cancelled) onEnd()
                 }
             })
@@ -162,27 +164,30 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
         }
     }
 
-    /** 0 = hidden, 1 = fully shown. Transform-only (alpha/scale), plus the blur ramp. */
+    /**
+     * 0 = hidden, 1 = fully shown. Transform-only: scale from the centre plus a short upward slide.
+     * Only RenderNode properties change here (no relayout, no blur or window-attribute updates).
+     */
     private fun setReveal(f: Float) {
         reveal = f
         val decor = window.decorView
-        decor.alpha = f
-        val s = 0.82f + 0.18f * f
+        val s = MIN_SCALE + (1f - MIN_SCALE) * f
         decor.scaleX = s
         decor.scaleY = s
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurActive) {
-            window.setBackgroundBlurRadius((blurRadiusPx * f).roundToInt())
-        }
+        decor.translationY = (1f - f.coerceIn(0f, 1f)) * slidePx
     }
 
     private fun isBlurAvailable(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager.isCrossWindowBlurEnabled
 
+    /** Set once (and again only if the system turns blur on or off), never per animation frame. */
     private fun applyGlass(blur: Boolean) {
+        if (glassApplied && blur == blurActive) return
+        glassApplied = true
         blurActive = blur
         window.setBackgroundDrawableResource(if (blur) R.drawable.glass_pill_bg else R.drawable.glass_pill_bg_solid)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            window.setBackgroundBlurRadius(if (blur) (blurRadiusPx * reveal).roundToInt() else 0)
+            window.setBackgroundBlurRadius(if (blur) blurRadiusPx else 0)
         }
     }
 
@@ -203,7 +208,10 @@ class GlassPillWindow(context: Context, @LayoutRes layout: Int) {
     private companion object {
         const val BLUR_RADIUS_DP = 20
         const val EDGE_MARGIN_DP = 8
-        const val REVEAL_MS = 180L
+        const val REVEAL_IN_MS = 280L
+        const val REVEAL_OUT_MS = 160L
+        const val MIN_SCALE = 0.01f
+        const val SLIDE_DP = 10
         const val SNAP_MS = 260L
     }
 }
