@@ -2,7 +2,10 @@ package com.mindpill.app
 
 import android.app.Application
 import android.content.Context
+import com.mindpill.app.data.AlarmRepository
 import com.mindpill.app.data.ChallengeRepository
+import com.mindpill.app.data.ClockSettingsRepository
+import com.mindpill.app.clock.AlarmScheduler
 import com.mindpill.app.data.ScheduleRepository
 import com.mindpill.app.data.UsageRepository
 import com.mindpill.app.data.db.MindPillDatabase
@@ -21,6 +24,9 @@ class AppContainer(context: Context) {
     val usage = UsageRepository(db.reelEventDao(), db.watchSegmentDao())
     val schedules = ScheduleRepository(db.scheduleDao())
     val challenges = ChallengeRepository(db.challengeDao())
+    val alarms = AlarmRepository(db.alarmDao())
+    val clockSettings = ClockSettingsRepository(context)
+    val alarmScheduler = AlarmScheduler(context.applicationContext)
 }
 
 /** In-process live state shared between the accessibility service, the overlay service and the UI. */

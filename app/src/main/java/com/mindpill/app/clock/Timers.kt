@@ -1,0 +1,186 @@
+package com.mindpill.app.clock
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.mindpill.app.R
+import com.mindpill.app.domain.clock.HabitTimer
+import com.mindpill.app.domain.clock.TimerBoard
+import com.mindpill.app.domain.clock.TimerStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Concurrent habit timers. A running timer is just an end timestamp; the next completion is a
+ * single AlarmManager wake-up, so nothing ticks in the background. [TimerService] keeps the
+ * process alive (with a self-updating countdown notification) only while at least one runs.
+ * All calls happen on the main thread.
+ */
+object TimerEngine {
+    private val _timers = MutableStateFlow<List<HabitTimer>>(emptyList())
+    val timers: StateFlow<List<HabitTimer>> = _timers.asStateFlow()
+    private var nextId = 1L
+
+    private fun now() = System.currentTimeMillis()
+
+    fun start(context: Context, label: String, emoji: String, durationMs: Long) =
+        update(context) { it + HabitTimer(nextId++, label, emoji, durationMs).start(now()) }
+
+    fun pause(context: Context, id: Long) = mutate(context, id) { it.pause(now()) }
+    fun resume(context: Context, id: Long) = mutate(context, id) { it.start(now()) }
+    fun reset(context: Context, id: Long) = mutate(context, id) { it.reset() }
+
+    fun remove(context: Context, id: Long) {
+        NotificationManagerCompat.from(context).cancel(ClockNotifications.timerDoneId(id))
+        update(context) { list -> list.filterNot { it.id == id } }
+    }
+
+    /** Called from the completion wake-up: finishes due timers, chimes, re-arms for the next. */
+    fun onDue(context: Context) {
+        val (updated, finished) = TimerBoard.completeDue(_timers.value, now())
+        _timers.value = updated
+        finished.forEach { notifyDone(context, it) }
+        sync(context)
+    }
+
+    private fun mutate(context: Context, id: Long, f: (HabitTimer) -> HabitTimer) =
+        update(context) { list -> list.map { if (it.id == id) f(it) else it } }
+
+    private fun update(context: Context, f: (List<HabitTimer>) -> List<HabitTimer>) {
+        _timers.value = f(_timers.value)
+        sync(context)
+    }
+
+    private fun sync(context: Context) {
+        val app = context.applicationContext
+        val am = app.getSystemService(AlarmManager::class.java)
+        val due = dueIntent(app)
+        val next = TimerBoard.nextDueAt(_timers.value)
+        if (next == null) {
+            am.cancel(due)
+        } else {
+            try {
+                if (ClockPermissions.canScheduleExact(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, due)
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, due)
+                }
+            } catch (e: SecurityException) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, due)
+            }
+        }
+        if (TimerBoard.anyRunning(_timers.value)) TimerService.start(app)
+    }
+
+    private fun dueIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context, 7_100,
+        Intent(context, AlarmReceiver::class.java).setAction(ClockActions.TIMER_DUE),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun notifyDone(context: Context, t: HabitTimer) {
+        ClockNotifications.ensureChannels(context)
+        if (ClockPermissions.notificationsOk(context)) {
+            val n = NotificationCompat.Builder(context, ClockNotifications.CH_TIMER_DONE)
+                .setSmallIcon(R.drawable.ic_stat_brain)
+                .setContentTitle("${t.emoji} ${t.label} is done")
+                .setContentText("${TimerBoard.format(t.durationMs)} complete. Nicely done.")
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(ClockNotifications.openClockIntent(context, 7))
+                .setAutoCancel(true)
+                .build()
+            runCatching { NotificationManagerCompat.from(context).notify(ClockNotifications.timerDoneId(t.id), n) }
+        } else {
+            // No notifications allowed: still chime once so the timer isn't silent.
+            runCatching {
+                RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.apply {
+                    audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                    play()
+                }
+            }
+        }
+    }
+}
+
+/** Foreground service that exists only while a timer runs. No loops: the notification counts itself down. */
+class TimerService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ClockNotifications.ensureChannels(this)
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        val started = runCatching {
+            ServiceCompat.startForeground(this, ClockNotifications.ID_TIMER, build(TimerEngine.timers.value), type)
+        }.isSuccess
+        if (!started) {
+            stopSelf()
+            return
+        }
+        scope.launch {
+            TimerEngine.timers.collect { list ->
+                if (!TimerBoard.anyRunning(list)) {
+                    ServiceCompat.stopForeground(this@TimerService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                } else {
+                    runCatching { NotificationManagerCompat.from(this@TimerService).notify(ClockNotifications.ID_TIMER, build(list)) }
+                }
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+
+    private fun build(list: List<HabitTimer>): android.app.Notification {
+        val running = list.filter { it.status == TimerStatus.RUNNING }.sortedBy { it.endsAt }
+        val first = running.firstOrNull()
+        return NotificationCompat.Builder(this, ClockNotifications.CH_TIMER)
+            .setSmallIcon(R.drawable.ic_stat_brain)
+            .setContentTitle(first?.let { "${it.emoji} ${it.label}" } ?: "Timer")
+            .setContentText(if (running.size > 1) "and ${running.size - 1} more running" else "Running")
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+            .setContentIntent(ClockNotifications.openClockIntent(this, 8))
+            .apply {
+                if (first != null) {
+                    setWhen(first.endsAt)
+                    setShowWhen(true)
+                    setUsesChronometer(true)
+                    setChronometerCountDown(true)
+                }
+            }
+            .build()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        fun start(context: Context) {
+            runCatching { ContextCompat.startForegroundService(context, Intent(context, TimerService::class.java)) }
+        }
+    }
+}

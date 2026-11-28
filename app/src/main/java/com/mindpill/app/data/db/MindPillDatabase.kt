@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ReelEventEntity::class, WatchSegmentEntity::class, ScheduleEntity::class, ChallengeRunEntity::class],
-    version = 2,
+    entities = [ReelEventEntity::class, WatchSegmentEntity::class, ScheduleEntity::class, ChallengeRunEntity::class, AlarmEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class MindPillDatabase : RoomDatabase() {
@@ -17,6 +17,7 @@ abstract class MindPillDatabase : RoomDatabase() {
     abstract fun watchSegmentDao(): WatchSegmentDao
     abstract fun scheduleDao(): ScheduleDao
     abstract fun challengeDao(): ChallengeDao
+    abstract fun alarmDao(): AlarmDao
 
     companion object {
         @Volatile private var instance: MindPillDatabase? = null
@@ -28,9 +29,16 @@ abstract class MindPillDatabase : RoomDatabase() {
             }
         }
 
+        /** v3: Smart Alarms. Only adds a table; every existing table and row is kept as is. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `alarms` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `hour` INTEGER NOT NULL, `minute` INTEGER NOT NULL, `daysMask` INTEGER NOT NULL, `label` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `ringtoneUri` TEXT, `vibrate` INTEGER NOT NULL, `snoozeMinutes` INTEGER NOT NULL, `maxSnoozes` INTEGER NOT NULL, `gradualVolume` INTEGER NOT NULL, `ringMinutes` INTEGER NOT NULL, `challenge` TEXT NOT NULL, `gesture` TEXT NOT NULL, `reminder` INTEGER NOT NULL, `snoozeCount` INTEGER NOT NULL, `snoozedUntil` INTEGER, `skipUntil` INTEGER)")
+            }
+        }
+
         fun get(context: Context): MindPillDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, MindPillDatabase::class.java, "mindpill.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
                 .also { instance = it }
         }

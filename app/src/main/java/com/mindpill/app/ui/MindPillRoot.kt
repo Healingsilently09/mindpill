@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
@@ -43,6 +44,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -73,7 +75,9 @@ import com.mindpill.app.ui.components.glass
 import com.mindpill.app.ui.components.glassSource
 import com.mindpill.app.ui.components.rememberBlurAvailable
 import dev.chrisbanes.haze.HazeState
+import com.mindpill.app.ui.screens.AlarmSettingsScreen
 import com.mindpill.app.ui.screens.BattleScreen
+import com.mindpill.app.ui.screens.ClockScreen
 import com.mindpill.app.ui.screens.BlocksScreen
 import com.mindpill.app.ui.screens.OnboardingScreen
 import com.mindpill.app.ui.screens.ProgressScreen
@@ -88,13 +92,15 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
     BLOCKS("blocks", "Blocks", Icons.Rounded.Lock),
     BATTLE("battle", "Battle", Icons.Rounded.EmojiEvents),
     PROGRESS("progress", "Progress", Icons.Rounded.Insights),
+    CLOCK("clock", "Clock", Icons.Rounded.Alarm),
 }
 
 private const val SETTINGS = "settings"
 private const val ONBOARDING = "onboarding"
+private const val ALARM_SETTINGS = "alarm_settings"
 
 @Composable
-fun MindPillRoot() {
+fun MindPillRoot(openClockRequest: Int = 0) {
     val context = LocalContext.current
     val settings by remember { context.appContainer.settings.settings }.collectAsStateWithLifecycle(initialValue = null)
     val systemDark = isSystemInDarkTheme()
@@ -110,7 +116,7 @@ fun MindPillRoot() {
             val loaded = settings ?: return@GlassBackground
             val start = remember { if (loaded.onboardingDone) Tab.TODAY.route else ONBOARDING }
             CompositionLocalProvider(LocalLockPin provides loaded.lockPinHash) {
-                AppNavigation(start)
+                AppNavigation(start, openClockRequest)
             }
         }
       }
@@ -148,8 +154,18 @@ private val pushPopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() ->
 }
 
 @Composable
-private fun AppNavigation(start: String) {
+private fun AppNavigation(start: String, openClockRequest: Int) {
     val nav = rememberNavController()
+    // Opened from a clock notification (alarm reminder, timer, missed alarm): jump to the Clock tab.
+    LaunchedEffect(openClockRequest) {
+        if (openClockRequest > 0 && start != ONBOARDING) {
+            nav.navigate(Tab.CLOCK.route) {
+                popUpTo(Tab.TODAY.route) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val openSettings = { nav.navigate(SETTINGS) { launchSingleTop = true } }
@@ -173,6 +189,12 @@ private fun AppNavigation(start: String) {
             composable(Tab.BLOCKS.route) { BlocksScreen(onSettings = openSettings) }
             composable(Tab.BATTLE.route) { BattleScreen(onSettings = openSettings) }
             composable(Tab.PROGRESS.route) { ProgressScreen(onSettings = openSettings) }
+            composable(Tab.CLOCK.route) {
+                ClockScreen(onSettings = openSettings, onAlarmSettings = { nav.navigate(ALARM_SETTINGS) { launchSingleTop = true } })
+            }
+            composable(ALARM_SETTINGS, enterTransition = pushEnter, popExitTransition = pushPopExit) {
+                AlarmSettingsScreen(onBack = { nav.popBackStack() })
+            }
             composable(SETTINGS, enterTransition = pushEnter, popExitTransition = pushPopExit) {
                 SettingsScreen(onBack = { nav.popBackStack() }, onRunWizard = { nav.navigate(ONBOARDING) })
             }

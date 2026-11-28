@@ -1,6 +1,11 @@
 package com.mindpill.app
 
+import android.content.Intent
 import android.os.Bundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import com.mindpill.app.clock.ClockActions
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,11 +17,24 @@ import com.mindpill.app.widget.MindPillWidgetProvider
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** Incremented whenever a clock notification asks to open the Clock tab. */
+    private var openClockRequest by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge-to-edge now; MindPillRoot restyles the bar icons whenever Day/Night changes.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { MindPillRoot() }
+        handleIntent(intent)
+        setContent { MindPillRoot(openClockRequest) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(ClockActions.EXTRA_OPEN_CLOCK, false) == true) openClockRequest++
     }
 
     override fun onStart() {

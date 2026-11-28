@@ -16,6 +16,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Clock: Smart Alarms and habit timers (all on-device). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Optional: on-device app usage totals for the Progress screen -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
@@ -43,6 +50,38 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Full-screen alarm ring UI: shows over the lock screen and turns the screen on. -->
+        <activity
+            android:name=".clock.AlarmRingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MindPill"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <!-- Plays the ringing alarm; alive only while an alarm rings. -->
+        <service
+            android:name=".clock.AlarmRingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Keeps concurrent habit timers alive; exists only while a timer runs. -->
+        <service
+            android:name=".clock.TimerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started habit countdown timers (e.g. brushing teeth, cooking, study) shown with a live countdown notification until they finish." />
+        </service>
+
+        <receiver
+            android:name=".clock.AlarmReceiver"
+            android:exported="false" />
 
         <service
             android:name=".service.MindPillAccessibilityService"
@@ -98,6 +137,9 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
     </application>
