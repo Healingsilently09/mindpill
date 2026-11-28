@@ -18,6 +18,7 @@ import com.mindpill.app.R
 import com.mindpill.app.domain.clock.HabitTimer
 import com.mindpill.app.domain.clock.TimerBoard
 import com.mindpill.app.domain.clock.TimerStatus
+import com.mindpill.app.util.LiveUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -169,6 +170,8 @@ class TimerService : Service() {
                     setUsesChronometer(true)
                     setChronometerCountDown(true)
                 }
+                // Live Update: the countdown rides in the status bar chip on Android 16.
+                LiveUpdates.promote(this)
             }
             .build()
     }

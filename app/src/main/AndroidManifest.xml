@@ -23,6 +23,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Android 16 Live Updates for running timers and Calm audio (no network involved). -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Optional: on-device app usage totals for the Progress screen -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"

@@ -46,3 +46,5 @@ data class ChallengeRunEntity(
 )
 
 data class DayTotalRow(val day: Long, val total: Int)
+
+data class PlatformDayTotalRow(val day: Long, val platform: String, val total: Int)

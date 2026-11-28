@@ -23,6 +23,7 @@ import com.mindpill.app.domain.IdleTickerGate
 import com.mindpill.app.domain.LongVideoDetector
 import com.mindpill.app.domain.LongVideoPolicy
 import com.mindpill.app.domain.Platform
+import com.mindpill.app.domain.ReelFingerprint
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.ShieldMatcher
 import com.mindpill.app.domain.SwipeCounter
@@ -61,6 +62,10 @@ class MindPillAccessibilityService : AccessibilityService() {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val shieldDispatcher = Dispatchers.Default.limitedParallelism(1)
     private var shieldJob: Job? = null
+
+    /** Reel fingerprints are read in order on one background thread (node IPC), then counted on main. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val trackDispatcher = Dispatchers.Default.limitedParallelism(1)
 
     private lateinit var container: AppContainer
     private lateinit var overlay: BlockOverlayController
@@ -173,17 +178,36 @@ class MindPillAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 val source = event.source
                 val viewId = source?.viewIdResourceName
-                source?.recycleCompat()
                 val className = event.className?.toString().orEmpty()
                 val fromPager = SurfaceIds.isReelPager(platform, viewId) ||
                     (surface == platform && (className.contains("ViewPager") || className.contains("RecyclerView")))
                 if (!fromPager) {
+                    source?.recycleCompat()
                     requestSurfaceCheck(platform)
                     return
                 }
                 if (surface != platform) setSurface(platform)
                 val now = System.currentTimeMillis()
-                if (swipeCounter.onScroll(platform, event.fromIndex, event.toIndex, now)) onReelCounted(platform, now)
+                val from = event.fromIndex
+                val to = event.toIndex
+                val settled = from >= 0 && (to < 0 || to == from) || (from < 0 && to >= 0)
+                if (!settled || source == null) {
+                    // Mid-swipe (or no node): nothing to identify; the counter just tracks the motion.
+                    source?.recycleCompat()
+                    if (swipeCounter.onScroll(platform, from, to, now)) onReelCounted(platform, now)
+                    return
+                }
+                // Settled on a reel: read who/what it is off the main thread, then count in order.
+                scope.launch(trackDispatcher) {
+                    val fingerprint = try {
+                        ReelFingerprint.of(visibleCardTexts(source))
+                    } finally {
+                        source.recycleCompat()
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (swipeCounter.onScroll(platform, from, to, now, fingerprint)) onReelCounted(platform, now)
+                    }
+                }
             }
             // Content changes are noisy; they only schedule one throttled surface check.
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -212,8 +236,10 @@ class MindPillAccessibilityService : AccessibilityService() {
 
     private fun setSurface(platform: Platform?) {
         if (platform == surface) return
+        // Keep the feed's memory: a comment sheet or a quick app switch must not let reels you
+        // already saw count again when you come back.
+        surface?.let { swipeCounter.onSurfaceLeft(it, System.currentTimeMillis()) }
         surface = platform
-        swipeCounter.reset()
         watchTracker.update(platform, System.currentTimeMillis())?.let(::saveWatch)
         LiveState.activeSurface.value = platform
         if (platform != null) {
@@ -221,6 +247,52 @@ class MindPillAccessibilityService : AccessibilityService() {
             enforceBlocks(platform)
         }
         updateTicker()
+    }
+
+    /**
+     * Texts of the reel card currently on screen (creator, caption, audio), from the pager's most
+     * visible child. Bounded and background-thread only; every node obtained here is recycled.
+     */
+    private fun visibleCardTexts(pager: AccessibilityNodeInfo): List<String> {
+        val bounds = Rect()
+        var card: AccessibilityNodeInfo? = null
+        var bestArea = 0
+        for (i in 0 until pager.childCount.coerceAtMost(6)) {
+            val child = pager.getChild(i) ?: continue
+            child.getBoundsInScreen(bounds)
+            val area = if (child.isVisibleToUser) bounds.width() * bounds.height() else 0
+            if (area > bestArea) {
+                card?.recycleCompat()
+                card = child
+                bestArea = area
+            } else {
+                child.recycleCompat()
+            }
+        }
+        val root = card ?: return emptyList()
+        val out = ArrayList<String>(8)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        try {
+            while (queue.isNotEmpty() && visited < MAX_CARD_NODES && out.size < 8) {
+                val node = queue.poll() ?: break
+                visited++
+                try {
+                    val cls = node.className?.toString().orEmpty()
+                    if (!cls.contains("Button")) {
+                        val text = (node.text ?: node.contentDescription)?.toString()
+                        if (text != null && text.lowercase() !in GENERIC_LABELS) out.add(text)
+                    }
+                    for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+                } finally {
+                    node.recycleCompat()
+                }
+            }
+        } finally {
+            while (queue.isNotEmpty()) queue.poll()?.recycleCompat()
+        }
+        return out
     }
 
     // ---- YouTube long-form videos ----------------------------------------------------------
@@ -285,7 +357,8 @@ class MindPillAccessibilityService : AccessibilityService() {
             val s = settings
             val config = s.blockConfig(schedules)
             val (count, recent) = withContext(Dispatchers.IO) {
-                val count = container.usage.countOn(now.toLocalDate())
+                // This platform's own count: Instagram and YouTube limits are independent.
+                val count = container.usage.countOn(now.toLocalDate(), platform)
                 val recent = if (s.cooldownEnabled) {
                     container.usage.reelTimesSince(System.currentTimeMillis() - config.cooldown.windowMillis)
                 } else {
@@ -293,7 +366,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                 }
                 count to recent
             }
-            val decision = BlockEngine.evaluate(config, now, count, recent)
+            val decision = BlockEngine.evaluate(config, now, platform, count, recent)
             if (!decision.blocked || surface != platform) return@launch
             if (SystemClock.uptimeMillis() < blockQuietUntil || overlay.isShowing) return@launch
             blockQuietUntil = SystemClock.uptimeMillis() + BLOCK_QUIET_MS
@@ -479,6 +552,13 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val SHIELD_QUIET_MS = 4_000L
         const val BLOCK_QUIET_MS = 2_500L
         const val MAX_NODES = 400
+        const val MAX_CARD_NODES = 40
+        /** UI labels that appear on every reel, so they can't identify one. */
+        val GENERIC_LABELS = setOf(
+            "follow", "following", "subscribe", "subscribed", "like", "dislike", "share", "comment",
+            "comments", "remix", "more", "more options", "send", "save", "sound", "original audio",
+            "reels", "shorts", "pause", "play", "mute", "unmute",
+        )
         const val STRICT_SECONDS = 30
     }
 }

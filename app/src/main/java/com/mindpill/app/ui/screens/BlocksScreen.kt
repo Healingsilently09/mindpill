@@ -3,6 +3,9 @@
 package com.mindpill.app.ui.screens
 
 import androidx.compose.foundation.layout.*
+import com.mindpill.app.data.settings.AppSettings
+import com.mindpill.app.domain.BlockDecision
+import com.mindpill.app.domain.Platform
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -38,15 +41,19 @@ fun BlocksScreen(onSettings: () -> Unit) {
                 SectionLabel("Your day")
                 DayTimelineBar(st.segments, st.nowMinute)
                 Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val d = st.decision
-                    Icon(if (d.blocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, tint = if (d.blocked) MindColors.Accent else MindColors.Good)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (d.blocked) "Locked · ${d.reason?.title}${d.until?.let { " until ${it.format(UNTIL_FORMAT)}" }.orEmpty()}" else "Reels & Shorts are open right now",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MindColors.TextPrimary,
-                    )
+                // Each feed has its own state: hitting the Instagram limit leaves Shorts open, and vice versa.
+                Platform.entries.forEach { p ->
+                    val d = st.decisions[p] ?: BlockDecision.Open
+                    Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (d.blocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, Modifier.size(18.dp), tint = if (d.blocked) MindColors.Accent else MindColors.Good)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (d.blocked) "${p.feedName} locked · ${d.reason?.title}${d.until?.let { " until ${it.format(UNTIL_FORMAT)}" }.orEmpty()}"
+                            else "${p.feedName} open · ${st.counts[p]} of ${st.settings.limitFor(p)} today",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MindColors.TextPrimary,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -80,10 +87,22 @@ fun BlocksScreen(onSettings: () -> Unit) {
             MindCard {
                 ToggleRow(
                     Icons.Rounded.Speed, "At My Limit",
-                    "Auto-lock once you hit ${s.dailyLimit} reels",
+                    "Each feed locks on its own when it reaches its own limit",
                     s.atLimitEnabled,
                     { on -> if (on) vm.setAtLimit(true) else gate.request("Turn off At My Limit") { vm.setAtLimit(false) } },
                 )
+                Spacer(Modifier.height(8.dp))
+                Platform.entries.forEach { p ->
+                    val current = s.limitFor(p)
+                    Stepper(
+                        if (p == Platform.INSTAGRAM) "Reels" else "Shorts", current, AppSettings.MIN_LIMIT..AppSettings.MAX_LIMIT,
+                        { v ->
+                            if (v > current) gate.request("Raise your ${p.feedName} limit to $v") { vm.setLimit(p, v) }
+                            else vm.setLimit(p, v)
+                        },
+                        suffix = "",
+                    )
+                }
             }
         }
         item("b4") {

@@ -47,18 +47,30 @@ data class BlockConfig(
     val nightLockEnabled: Boolean = false,
     val nightWindow: TimeWindow = TimeWindow(23 * 60, 7 * 60),
     val atLimitEnabled: Boolean = true,
-    val dailyLimit: Int = 50,
+    /** Independent daily limits: Instagram Reels and YouTube Shorts never share a budget. */
+    val instagramLimit: Int = 50,
+    val youtubeLimit: Int = 50,
     val cooldownEnabled: Boolean = false,
     val cooldown: CooldownRule = CooldownRule(maxReels = 10, perHours = 1),
     val schedules: List<Schedule> = emptyList(),
-)
+) {
+    fun limitFor(platform: Platform): Int = when (platform) {
+        Platform.INSTAGRAM -> instagramLimit
+        Platform.YOUTUBE -> youtubeLimit
+    }
+}
 
-/** Decides whether Reels/Shorts are locked right now. Highest-priority lock wins. */
+/**
+ * Decides whether one platform's short-video feed is locked right now. Highest-priority lock wins.
+ * Locks you switch on (manual, Night Lock, schedules, cooldown) cover both feeds; the daily limit
+ * is per platform, so reaching your Instagram limit never blocks YouTube Shorts and vice versa.
+ */
 object BlockEngine {
 
     fun evaluate(
         config: BlockConfig,
         now: ZonedDateTime,
+        platform: Platform,
         todayCount: Int,
         recentReelTimes: List<Long> = emptyList(),
     ): BlockDecision {
@@ -87,12 +99,13 @@ object BlockEngine {
             )
         }
 
-        if (config.atLimitEnabled && todayCount >= config.dailyLimit) {
+        val limit = config.limitFor(platform)
+        if (config.atLimitEnabled && todayCount >= limit) {
             return BlockDecision(
                 blocked = true,
                 reason = BlockReason.LIMIT,
                 until = local.toLocalDate().plusDays(1).atStartOfDay(),
-                detail = "$todayCount of ${config.dailyLimit} reels used today",
+                detail = "$todayCount of $limit ${platform.feedName} used today",
             )
         }
 

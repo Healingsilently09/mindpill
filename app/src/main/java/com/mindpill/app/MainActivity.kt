@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        LiveState.appInForeground.value = true
         lifecycleScope.launch {
             val s = appContainer.settings.current()
             if (s.pillEnabled && s.onboardingDone) FloatingOverlayService.start(this@MainActivity)
@@ -60,6 +61,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        LiveState.appInForeground.value = false
         MindPillWidgetProvider.requestUpdate(this)
         super.onStop()
     }

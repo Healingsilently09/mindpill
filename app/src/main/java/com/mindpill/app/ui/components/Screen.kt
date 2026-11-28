@@ -62,7 +62,6 @@ import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
-import java.util.IdentityHashMap
 
 /** Height reserved at the bottom of every screen for floating chrome (the tab bar), above the nav bar. */
 val LocalBottomChrome = compositionLocalOf { 0.dp }
@@ -201,7 +200,7 @@ fun GlassIconButton(icon: ImageVector, description: String, onClick: () -> Unit,
 @Composable
 private fun Modifier.scrollEdgeGlass(p: MindPalette): Modifier {
     val blur = LocalGlassBlur.current
-    val edge = remember(p) { EdgeStyle.of(p) }
+    val edge = EdgeStyle.of(p, LocalGlassLevel.current)
     return if (blur.active) {
         this.hazeEffect(state = blur.state!!, style = edge.style) {
             inputScale = HazeInputScale.Fixed(0.4f)
@@ -212,11 +211,11 @@ private fun Modifier.scrollEdgeGlass(p: MindPalette): Modifier {
     }
 }
 
-private class EdgeStyle(p: MindPalette) {
+private class EdgeStyle(p: MindPalette, level: Float) {
     val style = HazeStyle(
         backgroundColor = p.Background,
-        tint = HazeTint(p.BlurTint),
-        blurRadius = 24.dp,
+        tint = HazeTint(p.BlurTint.scaledAlpha(GlassTuning.opacityScale(level))),
+        blurRadius = 24.dp * GlassTuning.blurScale(level),
         noiseFactor = 0f,
     )
     val mask: Brush = Brush.verticalGradient(0f to Color.Black, 0.72f to Color.Black, 1f to Color.Transparent)
@@ -227,7 +226,7 @@ private class EdgeStyle(p: MindPalette) {
     )
 
     companion object {
-        private val cache = IdentityHashMap<MindPalette, EdgeStyle>(4)
-        fun of(p: MindPalette): EdgeStyle = cache.getOrPut(p) { EdgeStyle(p) }
+        private val cache = HashMap<Pair<MindPalette, Float>, EdgeStyle>(8)
+        fun of(p: MindPalette, level: Float): EdgeStyle = cache.getOrPut(p to level) { EdgeStyle(p, level) }
     }
 }

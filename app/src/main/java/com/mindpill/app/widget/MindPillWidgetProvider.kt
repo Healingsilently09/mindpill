@@ -41,20 +41,34 @@ class MindPillWidgetProvider : AppWidgetProvider() {
             val settings = container.settings.current()
             val today = LocalDate.now()
             val totals = container.usage.dayTotals()
-            val count = totals[today] ?: 0
-            val limit = settings.dailyLimit
+            val counts = container.usage.platformDayTotals()[today] ?: com.mindpill.app.data.PlatformCounts()
+            val ig = counts.instagram
+            val yt = counts.youtube
+            val igLimit = settings.instagramLimit
+            val ytLimit = settings.youtubeLimit
             val firstDay = if (settings.firstUseEpochDay >= 0) LocalDate.ofEpochDay(settings.firstUseEpochDay) else today
-            val streak = StreakCalculator.current(totals, limit, today, firstDay)
-            val mood = MoodCalculator.moodFor(count, limit)
+            val streak = StreakCalculator.current(totals, settings.combinedLimit, today, firstDay)
+            // The mood follows whichever feed is closer to its own limit.
+            val fraction = maxOf(MoodCalculator.fraction(ig, igLimit), MoodCalculator.fraction(yt, ytLimit))
+            val mood = MoodCalculator.moodForFraction(fraction)
             val status = MoodCalculator.statusFor(mood)
-            val left = MoodCalculator.remaining(count, limit)
+            val igLeft = MoodCalculator.remaining(ig, igLimit)
+            val ytLeft = MoodCalculator.remaining(yt, ytLimit)
 
             return RemoteViews(context.packageName, R.layout.widget_mindpill).apply {
                 setInt(R.id.widget_root, "setBackgroundResource", backgroundFor(status))
                 setImageViewResource(R.id.widget_brain, FloatingOverlayService.brainRes(mood))
-                setTextViewText(R.id.widget_count, "$count / $limit")
+                setTextViewText(R.id.widget_count, "IG $ig/$igLimit · YT $yt/$ytLimit")
                 setTextColor(R.id.widget_count, ContextCompat.getColor(context, FloatingOverlayService.statusColor(status)))
-                setTextViewText(R.id.widget_left, if (left > 0) "$left left today" else "Limit reached")
+                setTextViewText(
+                    R.id.widget_left,
+                    when {
+                        igLeft <= 0 && ytLeft <= 0 -> "Both limits reached"
+                        igLeft <= 0 -> "Reels limit reached · $ytLeft Shorts left"
+                        ytLeft <= 0 -> "Shorts limit reached · $igLeft Reels left"
+                        else -> "$igLeft Reels · $ytLeft Shorts left"
+                    },
+                )
                 setTextViewText(R.id.widget_streak, "🔥 $streak-day streak")
                 setOnClickPendingIntent(
                     R.id.widget_root,

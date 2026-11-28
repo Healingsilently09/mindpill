@@ -18,7 +18,7 @@ class ReelTrackingTest {
         assertTrue(c.onScroll(ig, 1, 1, 400))      // settled on next reel
         assertFalse(c.onScroll(ig, 1, 1, 500))     // same reel, more events
         assertTrue(c.onScroll(ig, 2, 2, 2000))
-        assertTrue(c.onScroll(ig, 1, 1, 4000))     // swiping back also counts
+        assertFalse(c.onScroll(ig, 1, 1, 4000))    // swiping back is a rewatch, never a new reel
     }
 
     @Test fun `ignores jittery index flips`() {
@@ -26,8 +26,95 @@ class ReelTrackingTest {
         val yt = Platform.YOUTUBE
         c.onScroll(yt, 5, 5, 0)
         assertTrue(c.onScroll(yt, 6, 6, 1000))
-        assertFalse(c.onScroll(yt, 5, 5, 1100))    // bounce within 350ms
-        assertTrue(c.onScroll(yt, 6, 6, 2000))
+        assertFalse(c.onScroll(yt, 5, 5, 1100))    // bounce back
+        assertFalse(c.onScroll(yt, 6, 6, 2000))    // ...and forward again: still the same reel
+        assertTrue(c.onScroll(yt, 7, 7, 3000))
+    }
+
+    @Test fun `back-scrolling 5 to 6 to 5 to 6 never re-counts`() {
+        val c = SwipeCounter()
+        val ig = Platform.INSTAGRAM
+        c.onScroll(ig, 4, 4, 0)
+        assertTrue(c.onScroll(ig, 5, 5, 1_000))
+        assertTrue(c.onScroll(ig, 6, 6, 2_000))
+        var t = 3_000L
+        repeat(5) {
+            assertFalse(c.onScroll(ig, 5, 5, t)); t += 1_000
+            assertFalse(c.onScroll(ig, 6, 6, t)); t += 1_000
+        }
+        assertTrue(c.onScroll(ig, 7, 7, t))         // only a genuinely new reel counts
+    }
+
+    @Test fun `going back several reels and returning counts nothing until past the furthest`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        c.onScroll(yt, 0, 0, 0)
+        (1..10).forEach { assertTrue(c.onScroll(yt, it, it, it * 1_000L)) }
+        (9 downTo 3).forEach { assertFalse(c.onScroll(yt, it, it, 20_000L + (10 - it) * 1_000L)) }
+        (4..10).forEach { assertFalse(c.onScroll(yt, it, it, 40_000L + it * 1_000L)) }
+        assertTrue(c.onScroll(yt, 11, 11, 60_000))
+    }
+
+    @Test fun `comment and share sheets keep the session`() {
+        val c = SwipeCounter(sessionGapMs = 5 * 60_000L)
+        val ig = Platform.INSTAGRAM
+        c.onScroll(ig, 0, 0, 0)
+        assertTrue(c.onScroll(ig, 1, 1, 1_000))
+        assertTrue(c.onScroll(ig, 2, 2, 2_000))
+        c.onSurfaceLeft(ig, 3_000)                   // comments sheet opens
+        assertFalse(c.onScroll(ig, 2, 2, 20_000))    // back on the same reel
+        assertFalse(c.onScroll(ig, 1, 1, 21_000))    // and the one before it
+        assertFalse(c.onScroll(ig, 2, 2, 22_000))
+        assertTrue(c.onScroll(ig, 3, 3, 23_000))
+    }
+
+    @Test fun `a long break starts a fresh session`() {
+        val c = SwipeCounter(sessionGapMs = 60_000L)
+        val ig = Platform.INSTAGRAM
+        c.onScroll(ig, 0, 0, 0)
+        assertTrue(c.onScroll(ig, 1, 1, 1_000))
+        c.onSurfaceLeft(ig, 2_000)
+        assertFalse(c.onScroll(ig, 0, 0, 200_000))   // new visit: the reel on screen is the baseline
+        assertTrue(c.onScroll(ig, 1, 1, 201_000))
+    }
+
+    @Test fun `fingerprints catch a rewatch after the feed refreshes`() {
+        val c = SwipeCounter()
+        val ig = Platform.INSTAGRAM
+        c.onScroll(ig, 0, 0, 0, "@alice dance")
+        assertTrue(c.onScroll(ig, 1, 1, 1_000, "@bob cooking"))
+        assertTrue(c.onScroll(ig, 2, 2, 2_000, "@carol cats"))
+        // Pull-to-refresh: index 0 now holds a different reel, so this is a new feed.
+        assertFalse(c.onScroll(ig, 0, 0, 3_000, "@dave surf"))
+        assertFalse(c.onScroll(ig, 1, 1, 4_000, "@bob cooking"))  // seen before the refresh: rewatch
+        assertTrue(c.onScroll(ig, 2, 2, 5_000, "@erin travel"))
+    }
+
+    @Test fun `static labels can't pose as fingerprints`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        c.onScroll(yt, 0, 0, 0, "subscribe")
+        // The same text at every position identifies nothing, so counting carries on normally.
+        assertTrue(c.onScroll(yt, 1, 1, 1_000, "subscribe"))
+        assertTrue(c.onScroll(yt, 2, 2, 2_000, "subscribe"))
+        assertTrue(c.onScroll(yt, 3, 3, 3_000, "subscribe"))
+    }
+
+    @Test fun `instagram and youtube keep separate feed memories`() {
+        val c = SwipeCounter()
+        c.onScroll(Platform.INSTAGRAM, 0, 0, 0)
+        assertTrue(c.onScroll(Platform.INSTAGRAM, 1, 1, 1_000))
+        c.onSurfaceLeft(Platform.INSTAGRAM, 1_500)
+        c.onScroll(Platform.YOUTUBE, 0, 0, 2_000)
+        assertTrue(c.onScroll(Platform.YOUTUBE, 1, 1, 3_000))
+        c.onSurfaceLeft(Platform.YOUTUBE, 3_500)
+        assertFalse(c.onScroll(Platform.INSTAGRAM, 1, 1, 4_000)) // back on Instagram: still remembered
+        assertTrue(c.onScroll(Platform.INSTAGRAM, 2, 2, 5_000))
+    }
+
+    @Test fun `reel fingerprints skip counters and keep creator and caption`() {
+        assertEquals("@alice\u0001sunset in lisbon", ReelFingerprint.of(listOf("1.2K", "@alice", "34 comments", "Sunset in Lisbon", "")))
+        assertNull(ReelFingerprint.of(listOf("12", "5.6M", "ok")))
     }
 
     @Test fun `falls back to debounce without indices`() {

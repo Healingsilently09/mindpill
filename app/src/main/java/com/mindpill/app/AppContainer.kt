@@ -34,6 +34,8 @@ object LiveState {
     /** The Reels/Shorts surface currently on screen, or null. */
     val activeSurface = MutableStateFlow<Platform?>(null)
     val accessibilityConnected = MutableStateFlow(false)
+    /** True while MindPill's own screen is visible (the Dynamic Island steps aside then). */
+    val appInForeground = MutableStateFlow(false)
 }
 
 class MindPillApp : Application() {
@@ -46,6 +48,8 @@ class MindPillApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch { container.settings.ensureFirstUseDay() }
+        // Top-centre live activity for timers and Calm audio; idle (no window) when nothing runs.
+        com.mindpill.app.service.DynamicIsland.install(this)
     }
 }
 

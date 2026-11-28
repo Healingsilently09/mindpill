@@ -43,6 +43,28 @@ class UsageRepository(
 
     suspend fun countOn(day: LocalDate): Int = reels.count(day.toEpochDay())
 
+    /** One platform's count on [day]: Instagram Reels and YouTube Shorts are tracked apart. */
+    fun observeCount(day: LocalDate, platform: Platform): Flow<Int> = reels.observeCountFor(day.toEpochDay(), platform.name)
+
+    suspend fun countOn(day: LocalDate, platform: Platform): Int = reels.countFor(day.toEpochDay(), platform.name)
+
+    /** Today's count per platform, live. */
+    fun observeCounts(day: LocalDate): Flow<PlatformCounts> =
+        kotlinx.coroutines.flow.combine(observeCount(day, Platform.INSTAGRAM), observeCount(day, Platform.YOUTUBE)) { ig, yt -> PlatformCounts(ig, yt) }
+
+    fun observePlatformDayTotals(): Flow<Map<LocalDate, PlatformCounts>> =
+        reels.observePlatformDayTotals().map(::toPlatformTotals)
+
+    suspend fun platformDayTotals(): Map<LocalDate, PlatformCounts> = toPlatformTotals(reels.platformDayTotals())
+
+    private fun toPlatformTotals(rows: List<com.mindpill.app.data.db.PlatformDayTotalRow>): Map<LocalDate, PlatformCounts> =
+        rows.groupBy { it.day }.mapKeys { LocalDate.ofEpochDay(it.key) }.mapValues { (_, list) ->
+            PlatformCounts(
+                instagram = list.filter { it.platform == Platform.INSTAGRAM.name }.sumOf { it.total },
+                youtube = list.filter { it.platform == Platform.YOUTUBE.name }.sumOf { it.total },
+            )
+        }
+
     fun observeDayTotals(): Flow<Map<LocalDate, Int>> =
         reels.observeDayTotals().map { rows -> rows.associate { LocalDate.ofEpochDay(it.day) to it.total } }
 
@@ -67,6 +89,12 @@ class UsageRepository(
     suspend fun reelTimesSince(since: Long): List<Long> = reels.timesSince(since)
 
     private fun ReelEventEntity.toDomain(): ReelEvent? = Platform.fromKey(platform)?.let { ReelEvent(timestamp, it) }
+}
+
+/** A day's short-video counts, kept separately per platform. */
+data class PlatformCounts(val instagram: Int = 0, val youtube: Int = 0) {
+    operator fun get(platform: Platform): Int = if (platform == Platform.INSTAGRAM) instagram else youtube
+    val total: Int get() = instagram + youtube
 }
 
 class ScheduleRepository(private val dao: ScheduleDao) {

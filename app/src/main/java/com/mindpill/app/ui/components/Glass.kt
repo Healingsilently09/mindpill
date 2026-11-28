@@ -51,6 +51,10 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import java.util.IdentityHashMap
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.function.Consumer
 
 /**
@@ -79,6 +83,50 @@ object GlassLayer {
  * idle loops such as the mascot's bob read this and stop instead of ticking every frame.
  */
 val LocalPageVisible = compositionLocalOf { true }
+
+/**
+ * Glass translucency, 0 = clear … 1 = frosted (Settings → Appearance). Quantised to 21 steps so
+ * dragging the slider re-renders glass a handful of times, not every frame.
+ */
+val LocalGlassLevel = compositionLocalOf { 0.5f }
+
+/** Live preview of the translucency slider while dragging; null when showing the saved value. */
+object GlassTuning {
+    const val STEPS = 20
+    private val _live = MutableStateFlow<Float?>(null)
+    val live: StateFlow<Float?> = _live.asStateFlow()
+
+    fun quantize(v: Float): Float = (v.coerceIn(0f, 1f) * STEPS).roundToInt() / STEPS.toFloat()
+
+    fun preview(v: Float) {
+        _live.value = quantize(v)
+    }
+
+    /** Keeps the preview on screen until the saved value arrives, so the glass never flicks back. */
+    fun endPreview(committed: Float, saved: Float) {
+        if (quantize(committed) == quantize(saved)) _live.value = null
+    }
+
+    fun onSaved(saved: Float) {
+        if (_live.value == quantize(saved)) _live.value = null
+    }
+
+    fun describe(v: Float): String = when {
+        v < 0.2f -> "Clear"
+        v < 0.42f -> "Light"
+        v < 0.6f -> "Balanced"
+        v < 0.8f -> "Soft"
+        else -> "Frosted"
+    }
+
+    /** Body/tint opacity multiplier: 0.35× (clear) … 1× (default) … 1.8× (frosted). */
+    fun opacityScale(level: Float): Float = if (level < 0.5f) 0.35f + 1.3f * level else 1f + 1.6f * (level - 0.5f)
+
+    /** Blur radius multiplier: 0.5× … 1.5×. */
+    fun blurScale(level: Float): Float = 0.5f + level
+}
+
+internal fun Color.scaledAlpha(scale: Float): Color = copy(alpha = (alpha * scale).coerceIn(0f, 0.97f))
 
 private val CardBlur = 22.dp
 private val StrongBlur = 30.dp
@@ -125,7 +173,7 @@ fun Modifier.glass(
 ): Modifier {
     val p = MindColors
     val blur = LocalGlassBlur.current
-    val brushes = GlassBrushes.of(p, strong)
+    val brushes = GlassBrushes.of(p, strong, LocalGlassLevel.current)
     val lifted = if (strong && elevation > 0.dp) {
         this.shadow(elevation, shape, clip = false, ambientColor = p.Shadow, spotColor = p.Shadow)
     } else {
@@ -143,11 +191,13 @@ fun Modifier.glass(
 
 /** Brushes and blur style for one palette, built once and shared by every glass surface. */
 @Immutable
-private class GlassBrushes(palette: MindPalette, strong: Boolean) {
+private class GlassBrushes(palette: MindPalette, strong: Boolean, level: Float) {
+    private val opacity = GlassTuning.opacityScale(level)
     val body: Brush = if (strong) {
-        Brush.verticalGradient(listOf(palette.GlassStrong, palette.GlassStrong))
+        val c = palette.GlassStrong.scaledAlpha(opacity)
+        Brush.verticalGradient(listOf(c, c))
     } else {
-        Brush.verticalGradient(listOf(palette.GlassTop, palette.GlassBottom))
+        Brush.verticalGradient(listOf(palette.GlassTop.scaledAlpha(opacity), palette.GlassBottom.scaledAlpha(opacity)))
     }
     // Light falling on the glass: bright at the top edge, gone by the middle.
     val sheen: Brush = Brush.verticalGradient(
@@ -163,8 +213,8 @@ private class GlassBrushes(palette: MindPalette, strong: Boolean) {
     )
     val hazeStyle = HazeStyle(
         backgroundColor = palette.Background,
-        tint = HazeTint(if (strong) palette.BlurTintStrong else palette.BlurTint),
-        blurRadius = if (strong) StrongBlur else CardBlur,
+        tint = HazeTint((if (strong) palette.BlurTintStrong else palette.BlurTint).scaledAlpha(opacity)),
+        blurRadius = (if (strong) StrongBlur else CardBlur) * GlassTuning.blurScale(level),
         noiseFactor = 0f,
     )
 
@@ -172,10 +222,11 @@ private class GlassBrushes(palette: MindPalette, strong: Boolean) {
         private val cache = IdentityHashMap<MindPalette, Array<GlassBrushes?>>(4)
 
         /** Main-thread only (composition and drawing); palettes are a few shared constants. */
-        fun of(palette: MindPalette, strong: Boolean): GlassBrushes {
-            val slots = cache.getOrPut(palette) { arrayOfNulls(2) }
-            val i = if (strong) 1 else 0
-            return slots[i] ?: GlassBrushes(palette, strong).also { slots[i] = it }
+        fun of(palette: MindPalette, strong: Boolean, level: Float = 0.5f): GlassBrushes {
+            val slots = cache.getOrPut(palette) { arrayOfNulls(2 * (GlassTuning.STEPS + 1)) }
+            val step = (level.coerceIn(0f, 1f) * GlassTuning.STEPS).roundToInt()
+            val i = step * 2 + if (strong) 1 else 0
+            return slots[i] ?: GlassBrushes(palette, strong, step / GlassTuning.STEPS.toFloat()).also { slots[i] = it }
         }
     }
 }

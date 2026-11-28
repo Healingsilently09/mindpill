@@ -81,6 +81,9 @@ import com.mindpill.app.ui.components.GlassBackground
 import com.mindpill.app.ui.components.GlassBlur
 import com.mindpill.app.ui.components.LocalBottomChrome
 import com.mindpill.app.ui.components.LocalGlassBlur
+import com.mindpill.app.ui.components.LocalGlassLevel
+import com.mindpill.app.ui.components.GlassTuning
+import com.mindpill.app.data.settings.AppSettings
 import com.mindpill.app.ui.components.LocalLockPin
 import com.mindpill.app.ui.components.LocalPageVisible
 import com.mindpill.app.ui.components.fluidPress
@@ -125,7 +128,12 @@ fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
 
     SystemBarsFor(dark)
     MindPillTheme(dark = dark) {
-      CompositionLocalProvider(LocalGlassBlur provides GlassBlur(hazeState, blurAvailable)) {
+      // Glass translucency: the live slider preview while dragging, otherwise the saved value.
+      val livePreview by GlassTuning.live.collectAsStateWithLifecycle()
+      val savedGlass = settings?.glassTranslucency ?: AppSettings.DEFAULT_GLASS
+      LaunchedEffect(savedGlass) { GlassTuning.onSaved(savedGlass) }
+      val glassLevel = livePreview ?: GlassTuning.quantize(savedGlass)
+      CompositionLocalProvider(LocalGlassBlur provides GlassBlur(hazeState, blurAvailable), LocalGlassLevel provides glassLevel) {
         GlassBackground {
             val loaded = settings ?: return@GlassBackground
             val firstRun = remember { !loaded.onboardingDone }

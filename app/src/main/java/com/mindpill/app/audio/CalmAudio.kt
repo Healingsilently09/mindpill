@@ -28,6 +28,7 @@ import com.mindpill.app.domain.audio.SleepTimer
 import com.mindpill.app.domain.audio.SoundLayer
 import com.mindpill.app.domain.audio.SoundSynth
 import com.mindpill.app.domain.audio.Soundscape
+import com.mindpill.app.util.LiveUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,8 +54,14 @@ data class CalmState(
     val natureVolume: Float = 0.7f,
     val playing: Boolean = false,
     val sleepEndsAt: Long? = null,
+    /** True after Pause (sounds kept, ready to resume); false after Stop or before playing. */
+    val paused: Boolean = false,
 ) {
     val hasSound: Boolean get() = tone != null || nature != null
+
+    /** "Rain + 432 Hz" style name of the current mix. */
+    val title: String get() = listOfNotNull(nature?.label, tone?.label).joinToString(" + ").ifEmpty { "Focus & Calm" }
+    val emoji: String get() = nature?.emoji ?: tone?.emoji ?: "🎧"
 }
 
 /** Controller the UI talks to; [CalmAudioService] reacts to [state] (event-driven, no polling). */
@@ -72,14 +79,14 @@ object CalmAudio {
             SoundLayer.TONE -> s.copy(tone = if (s.tone == sound) null else sound)
             SoundLayer.NATURE -> s.copy(nature = if (s.nature == sound) null else sound)
         }
-        _state.value = next.copy(playing = next.hasSound, sleepEndsAt = if (next.hasSound) next.sleepEndsAt else null)
+        _state.value = next.copy(playing = next.hasSound, paused = false, sleepEndsAt = if (next.hasSound) next.sleepEndsAt else null)
         if (next.hasSound) startService(context)
     }
 
     fun clear(layer: SoundLayer) {
         val s = _state.value
         val next = if (layer == SoundLayer.TONE) s.copy(tone = null) else s.copy(nature = null)
-        _state.value = next.copy(playing = next.playing && next.hasSound)
+        _state.value = next.copy(playing = next.playing && next.hasSound, paused = next.paused && next.hasSound)
     }
 
     fun setVolume(layer: SoundLayer, volume: Float) {
@@ -89,16 +96,17 @@ object CalmAudio {
 
     fun play(context: Context) {
         if (!_state.value.hasSound) return
-        _state.value = _state.value.copy(playing = true)
+        _state.value = _state.value.copy(playing = true, paused = false)
         startService(context)
     }
 
     fun pause() {
-        _state.value = _state.value.copy(playing = false)
+        if (!_state.value.playing) return
+        _state.value = _state.value.copy(playing = false, paused = true)
     }
 
     fun stop() {
-        _state.value = _state.value.copy(playing = false, sleepEndsAt = null)
+        _state.value = _state.value.copy(playing = false, paused = false, sleepEndsAt = null)
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -329,7 +337,10 @@ class CalmAudioService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) CalmAudio.stop()
+        when (intent?.action) {
+            ACTION_STOP -> CalmAudio.stop()
+            ACTION_PAUSE -> CalmAudio.pause()
+        }
         return START_NOT_STICKY
     }
 
@@ -462,6 +473,10 @@ class CalmAudioService : Service() {
             this, 22, Intent(this, CalmAudioService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val pause = PendingIntent.getService(
+            this, 23, Intent(this, CalmAudioService::class.java).setAction(ACTION_PAUSE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_brain)
             .setContentTitle(mix)
@@ -472,12 +487,15 @@ class CalmAudioService : Service() {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .addAction(0, "Pause", pause)
+            .also { LiveUpdates.promote(it, chipText = s.nature?.label ?: s.tone?.label ?: "Calm") }
             .build()
     }
 
     companion object {
         const val EXTRA_OPEN_CALM = "open_calm"
         private const val ACTION_STOP = "com.mindpill.app.calm.STOP"
+        private const val ACTION_PAUSE = "com.mindpill.app.calm.PAUSE"
         private const val CHANNEL_ID = "calm_audio"
         private const val NOTIFICATION_ID = 7_301
         private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")

@@ -2,6 +2,7 @@ package com.mindpill.app.data.settings
 
 import com.mindpill.app.domain.BlockConfig
 import com.mindpill.app.domain.CooldownRule
+import com.mindpill.app.domain.Platform
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.TimeWindow
 
@@ -27,7 +28,10 @@ enum class PillSize(val label: String, val dp: Int) {
 }
 
 data class AppSettings(
-    val dailyLimit: Int = 50,
+    /** Daily Instagram Reels limit, counted and enforced on its own. */
+    val instagramLimit: Int = 50,
+    /** Daily YouTube Shorts limit, counted and enforced on its own. */
+    val youtubeLimit: Int = 50,
     val pillEnabled: Boolean = true,
     val pillSize: PillSize = PillSize.MEDIUM,
     val manualLock: Boolean = false,
@@ -51,7 +55,19 @@ data class AppSettings(
     /** Salted PBKDF2 hash of the optional 4-digit Settings & Lock PIN (see PinHasher); null = no PIN. */
     val lockPinHash: String? = null,
     val firstUseEpochDay: Long = -1,
+    /** Glass material: 0 = clear (see-through) … 1 = frosted (dense). 0.5 is the default look. */
+    val glassTranslucency: Float = DEFAULT_GLASS,
+    /** Top-centre Dynamic Island for running timers and Calm audio. */
+    val islandEnabled: Boolean = true,
 ) {
+    fun limitFor(platform: Platform): Int = when (platform) {
+        Platform.INSTAGRAM -> instagramLimit
+        Platform.YOUTUBE -> youtubeLimit
+    }
+
+    /** Both short-video budgets together: the daily goal behind streaks and challenges. */
+    val combinedLimit: Int get() = instagramLimit + youtubeLimit
+
     val nightWindow: TimeWindow get() = TimeWindow(nightStartMinute, nightEndMinute)
 
     fun blockConfig(schedules: List<Schedule>) = BlockConfig(
@@ -59,13 +75,15 @@ data class AppSettings(
         nightLockEnabled = nightLockEnabled,
         nightWindow = nightWindow,
         atLimitEnabled = atLimitEnabled,
-        dailyLimit = dailyLimit,
+        instagramLimit = instagramLimit,
+        youtubeLimit = youtubeLimit,
         cooldownEnabled = cooldownEnabled,
         cooldown = CooldownRule(cooldownReels, cooldownHours),
         schedules = schedules,
     )
 
     companion object {
+        const val DEFAULT_GLASS = 0.5f
         const val MIN_LIMIT = 1
         const val MAX_LIMIT = 999
 

@@ -24,6 +24,7 @@ import com.mindpill.app.data.settings.PillSize
 import com.mindpill.app.data.settings.ThemeMode
 import com.mindpill.app.domain.BuiltInBlocklist
 import com.mindpill.app.domain.MoodCalculator
+import com.mindpill.app.domain.Platform
 import com.mindpill.app.service.FloatingOverlayService
 import com.mindpill.app.ui.SettingsViewModel
 import com.mindpill.app.ui.components.*
@@ -113,23 +114,29 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
                         }
                     }
                 }
+                Spacer(Modifier.height(14.dp))
+                GlassTranslucencySlider(s.glassTranslucency, onCommit = vm::setGlassTranslucency)
             }
         }
         // Daily limit
-        item("set2") {
-            MindCard(contentPadding = SettingsCardPadding) {
-                SectionLabel("Quick-browse limit · Reels & Shorts")
-                DailyLimitPicker(
-                    current = s.dailyLimit,
-                    parse = vm::parseDailyLimit,
-                    onApply = { v ->
-                        val commit = { vm.setDailyLimit(v) { MindPillWidgetProvider.requestUpdate(context) } }
-                        when {
-                            v > s.dailyLimit -> gate.request("Raise your daily limit to $v") { commit() }
-                            v < s.dailyLimit -> commit()
-                        }
-                    },
-                )
+        // Separate daily limits: Instagram Reels and YouTube Shorts are counted and locked apart.
+        Platform.entries.forEach { p ->
+            item("limit-${p.name}") {
+                MindCard(contentPadding = SettingsCardPadding) {
+                    SectionLabel("${p.feedName} · daily limit")
+                    val current = s.limitFor(p)
+                    DailyLimitPicker(
+                        current = current,
+                        parse = vm::parseDailyLimit,
+                        onApply = { v ->
+                            val commit = { vm.setLimit(p, v) { MindPillWidgetProvider.requestUpdate(context) } }
+                            when {
+                                v > current -> gate.request("Raise your ${p.feedName} limit to $v") { commit() }
+                                v < current -> commit()
+                            }
+                        },
+                    )
+                }
             }
         }
         // Deep-dive limit (long-form video)
@@ -179,6 +186,18 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
                         ) { Text(size.label) }
                     }
                 }
+            }
+        }
+        // Dynamic Island: top-centre live activity for timers and Calm audio (apart from the pill).
+        item("island") {
+            MindCard(contentPadding = SettingsCardPadding) {
+                ToggleRow(
+                    Icons.Rounded.Timer, "Dynamic Island",
+                    if (overlayOk) "Top-centre capsule for running timers and Calm sounds. Tap to expand"
+                    else "Needs the overlay permission",
+                    s.islandEnabled,
+                    vm::setIslandEnabled,
+                )
             }
         }
         // Mood preview
@@ -400,3 +419,34 @@ private fun LongVideoMinutesPicker(current: Int, enabled: Boolean, onApply: (Int
 
 /** Compact Settings cards: tighter padding so more fits on screen. */
 private val SettingsCardPadding = 14.dp
+
+/**
+ * Clear ↔ Frosted. Dragging previews live (in memory, quantised so glass re-renders a handful of
+ * times per drag); the value is saved to DataStore when the finger lifts.
+ */
+@Composable
+private fun GlassTranslucencySlider(saved: Float, onCommit: (Float) -> Unit) {
+    var value by remember(saved) { mutableFloatStateOf(saved) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.BlurOn, null, tint = MindColors.Accent, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Glass translucency", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        Text(GlassTuning.describe(value), style = MaterialTheme.typography.labelMedium, color = MindColors.TextSecondary)
+    }
+    Slider(
+        value = value,
+        onValueChange = {
+            value = it
+            GlassTuning.preview(it)
+        },
+        onValueChangeFinished = {
+            onCommit(value)
+            GlassTuning.endPreview(committed = value, saved = saved)
+        },
+        colors = SliderDefaults.colors(thumbColor = MindColors.Amber, activeTrackColor = MindColors.Amber, inactiveTrackColor = MindColors.Track),
+    )
+    Row(Modifier.fillMaxWidth()) {
+        Text("Clear", style = MaterialTheme.typography.bodySmall, color = MindColors.TextMuted, modifier = Modifier.weight(1f))
+        Text("Frosted", style = MaterialTheme.typography.bodySmall, color = MindColors.TextMuted)
+    }
+}

@@ -17,56 +17,56 @@ class BlockEngineTest {
     private val minute = 60_000L
 
     @Test fun `open by default under the limit`() {
-        val d = BlockEngine.evaluate(BlockConfig(), monNoon, todayCount = 10)
+        val d = BlockEngine.evaluate(BlockConfig(), monNoon, Platform.INSTAGRAM, todayCount = 10)
         assertFalse(d.blocked)
         assertNull(d.reason)
     }
 
     @Test fun `manual lock wins over everything`() {
-        val d = BlockEngine.evaluate(BlockConfig(manualLock = true, nightLockEnabled = true), at(23, 23, 30), 0)
+        val d = BlockEngine.evaluate(BlockConfig(manualLock = true, nightLockEnabled = true), at(23, 23, 30), Platform.INSTAGRAM, 0)
         assertEquals(BlockReason.MANUAL, d.reason)
     }
 
     @Test fun `night lock blocks during curfew until the morning`() {
         val config = BlockConfig(nightLockEnabled = true, nightWindow = TimeWindow.of(23, 0, 7, 0))
-        val d = BlockEngine.evaluate(config, at(23, 23, 30), 0)
+        val d = BlockEngine.evaluate(config, at(23, 23, 30), Platform.INSTAGRAM, 0)
         assertTrue(d.blocked)
         assertEquals(BlockReason.NIGHT, d.reason)
         assertEquals(LocalDateTime.of(2026, 11, 24, 7, 0), d.until)
 
-        assertFalse(BlockEngine.evaluate(config, at(24, 7, 0), 0).blocked)
-        assertFalse(BlockEngine.evaluate(config.copy(nightLockEnabled = false), at(23, 23, 30), 0).blocked)
+        assertFalse(BlockEngine.evaluate(config, at(24, 7, 0), Platform.INSTAGRAM, 0).blocked)
+        assertFalse(BlockEngine.evaluate(config.copy(nightLockEnabled = false), at(23, 23, 30), Platform.INSTAGRAM, 0).blocked)
     }
 
     @Test fun `at my limit locks once the cap is reached until midnight`() {
-        val config = BlockConfig(dailyLimit = 50, atLimitEnabled = true)
-        assertFalse(BlockEngine.evaluate(config, monNoon, 49).blocked)
-        val d = BlockEngine.evaluate(config, monNoon, 50)
+        val config = BlockConfig(instagramLimit = 50, atLimitEnabled = true)
+        assertFalse(BlockEngine.evaluate(config, monNoon, Platform.INSTAGRAM, 49).blocked)
+        val d = BlockEngine.evaluate(config, monNoon, Platform.INSTAGRAM, 50)
         assertEquals(BlockReason.LIMIT, d.reason)
         assertEquals(LocalDateTime.of(2026, 11, 24, 0, 0), d.until)
-        assertFalse(BlockEngine.evaluate(config.copy(atLimitEnabled = false), monNoon, 80).blocked)
+        assertFalse(BlockEngine.evaluate(config.copy(atLimitEnabled = false), monNoon, Platform.INSTAGRAM, 80).blocked)
     }
 
     @Test fun `active schedule blocks with its name`() {
         val study = Schedule(1, "Exam prep", TimeWindow.of(9, 0, 13, 0), setOf(DayOfWeek.MONDAY))
-        val d = BlockEngine.evaluate(BlockConfig(schedules = listOf(study)), monNoon, 0)
+        val d = BlockEngine.evaluate(BlockConfig(schedules = listOf(study)), monNoon, Platform.INSTAGRAM, 0)
         assertEquals(BlockReason.SCHEDULE, d.reason)
         assertEquals("Exam prep", d.detail)
         assertEquals(LocalDateTime.of(2026, 11, 23, 13, 0), d.until)
-        assertFalse(BlockEngine.evaluate(BlockConfig(schedules = listOf(study)), at(24, 12), 0).blocked)
+        assertFalse(BlockEngine.evaluate(BlockConfig(schedules = listOf(study)), at(24, 12), Platform.INSTAGRAM, 0).blocked)
     }
 
     @Test fun `cooldown blocks after X reels within Y hours`() {
         val now = monNoon.toInstant().toEpochMilli()
         val config = BlockConfig(cooldownEnabled = true, cooldown = CooldownRule(maxReels = 3, perHours = 1))
         val times = listOf(now - 50 * minute, now - 30 * minute, now - 10 * minute)
-        val d = BlockEngine.evaluate(config, monNoon, 3, times)
+        val d = BlockEngine.evaluate(config, monNoon, Platform.INSTAGRAM, 3, times)
         assertEquals(BlockReason.COOLDOWN, d.reason)
         assertEquals(LocalDateTime.of(2026, 11, 23, 12, 10), d.until)
 
         val older = listOf(now - 70 * minute, now - 30 * minute, now - 10 * minute)
-        assertFalse(BlockEngine.evaluate(config, monNoon, 3, older).blocked)
-        assertFalse(BlockEngine.evaluate(config.copy(cooldownEnabled = false), monNoon, 3, times).blocked)
+        assertFalse(BlockEngine.evaluate(config, monNoon, Platform.INSTAGRAM, 3, older).blocked)
+        assertFalse(BlockEngine.evaluate(config.copy(cooldownEnabled = false), monNoon, Platform.INSTAGRAM, 3, times).blocked)
     }
 
     @Test fun `cooldown unlocks once enough old reels slide out`() {
@@ -80,7 +80,24 @@ class BlockEngineTest {
     }
 
     @Test fun `night lock takes priority over the daily limit`() {
-        val config = BlockConfig(nightLockEnabled = true, dailyLimit = 10)
-        assertEquals(BlockReason.NIGHT, BlockEngine.evaluate(config, at(23, 23, 15), 99).reason)
+        val config = BlockConfig(nightLockEnabled = true, instagramLimit = 10)
+        assertEquals(BlockReason.NIGHT, BlockEngine.evaluate(config, at(23, 23, 15), Platform.INSTAGRAM, 99).reason)
+    }
+
+    @Test fun `instagram and youtube limits are independent`() {
+        val config = BlockConfig(instagramLimit = 20, youtubeLimit = 40, atLimitEnabled = true)
+        // Instagram at its limit locks Instagram only.
+        val ig = BlockEngine.evaluate(config, monNoon, Platform.INSTAGRAM, 20)
+        assertEquals(BlockReason.LIMIT, ig.reason)
+        assertEquals("20 of 20 Instagram Reels used today", ig.detail)
+        // The same number on YouTube is well under its own, separate limit.
+        assertFalse(BlockEngine.evaluate(config, monNoon, Platform.YOUTUBE, 20).blocked)
+        assertTrue(BlockEngine.evaluate(config, monNoon, Platform.YOUTUBE, 40).blocked)
+        assertFalse(BlockEngine.evaluate(config, monNoon, Platform.INSTAGRAM, 19).blocked)
+    }
+
+    @Test fun `locks you switch on still cover both feeds`() {
+        val config = BlockConfig(manualLock = true, instagramLimit = 99, youtubeLimit = 99)
+        Platform.entries.forEach { assertEquals(BlockReason.MANUAL, BlockEngine.evaluate(config, monNoon, it, 0).reason) }
     }
 }

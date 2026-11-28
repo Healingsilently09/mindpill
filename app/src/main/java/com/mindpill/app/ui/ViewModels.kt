@@ -10,6 +10,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.mindpill.app.AppContainer
 import com.mindpill.app.appContainer
 import com.mindpill.app.data.ChallengeRun
+import com.mindpill.app.data.PlatformCounts
+import com.mindpill.app.domain.MoodCalculator
 import com.mindpill.app.data.settings.AppSettings
 import com.mindpill.app.data.settings.PillSize
 import com.mindpill.app.data.settings.ThemeMode
@@ -78,17 +80,33 @@ private fun LocalDate.coerceAtMost(other: LocalDate) = if (isAfter(other)) other
 
 // ---- Today --------------------------------------------------------------------------------
 
+/** One short-video feed today: its own count, its own limit and its own lock decision. */
+data class FeedToday(
+    val platform: Platform,
+    val count: Int = 0,
+    val limit: Int = 50,
+    val decision: BlockDecision = BlockDecision.Open,
+) {
+    val fraction: Float get() = MoodCalculator.fraction(count, limit)
+    val left: Int get() = MoodCalculator.remaining(count, limit)
+}
+
 data class TodayState(
     val loaded: Boolean = false,
     val today: LocalDate = LocalDate.now(),
-    val count: Int = 0,
-    val limit: Int = 50,
+    val instagram: FeedToday = FeedToday(Platform.INSTAGRAM),
+    val youtube: FeedToday = FeedToday(Platform.YOUTUBE),
     val streak: Int = 0,
     val manualLock: Boolean = false,
     val strictLock: Boolean = false,
     val atLimitEnabled: Boolean = true,
-    val decision: BlockDecision = BlockDecision.Open,
-)
+) {
+    val feeds: List<FeedToday> get() = listOf(instagram, youtube)
+    fun feed(platform: Platform): FeedToday = if (platform == Platform.INSTAGRAM) instagram else youtube
+
+    /** The mascot follows whichever feed is closest to its own limit. */
+    val worstFraction: Float get() = maxOf(instagram.fraction, youtube.fraction)
+}
 
 /** Today's deep-dive (long-form video) time against its separate limit. */
 data class LongVideoToday(val watchedMs: Long = 0, val limitEnabled: Boolean = false, val limitMinutes: Int = 60)
@@ -96,21 +114,23 @@ data class LongVideoToday(val watchedMs: Long = 0, val limitEnabled: Boolean = f
 @OptIn(ExperimentalCoroutinesApi::class)
 class TodayViewModel(private val c: AppContainer) : ViewModel() {
     private val clock = clockFlow()
-    private val count = clock.map { it.toLocalDate() }.distinctUntilChanged().flatMapLatest { c.usage.observeCount(it) }
+    private val counts = clock.map { it.toLocalDate() }.distinctUntilChanged().flatMapLatest { c.usage.observeCounts(it) }
 
-    val state: StateFlow<TodayState> = combine(clock, count, c.usage.observeDayTotals(), c.settings.settings, c.schedules.schedules) { now, count, totals, s, schedules ->
+    val state: StateFlow<TodayState> = combine(clock, counts, c.usage.observeDayTotals(), c.settings.settings, c.schedules.schedules) { now, counts, totals, s, schedules ->
         val today = now.toLocalDate()
-        val merged = totals + (today to count)
+        val merged = totals + (today to counts.total)
+        val config = s.blockConfig(schedules).copy(cooldownEnabled = false)
+        val zoned = now.atZone(ZoneId.systemDefault())
+        fun feed(p: Platform) = FeedToday(p, counts[p], s.limitFor(p), BlockEngine.evaluate(config, zoned, p, counts[p]))
         TodayState(
             loaded = true,
             today = today,
-            count = count,
-            limit = s.dailyLimit,
-            streak = StreakCalculator.current(merged, s.dailyLimit, today, s.firstDay(today)),
+            instagram = feed(Platform.INSTAGRAM),
+            youtube = feed(Platform.YOUTUBE),
+            streak = StreakCalculator.current(merged, s.combinedLimit, today, s.firstDay(today)),
             manualLock = s.manualLock,
             strictLock = s.strictLock,
             atLimitEnabled = s.atLimitEnabled,
-            decision = BlockEngine.evaluate(s.blockConfig(schedules).copy(cooldownEnabled = false), now.atZone(ZoneId.systemDefault()), count),
         )
     }.stateIn(this, TodayState())
 
@@ -122,8 +142,8 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
 
     fun setManualLock(on: Boolean) = viewModelScope.launch { c.settings.setManualLock(on) }
 
-    fun setDailyLimit(v: Int, onSaved: () -> Unit = {}) = viewModelScope.launch {
-        c.settings.setDailyLimit(v)
+    fun setLimit(platform: Platform, v: Int, onSaved: () -> Unit = {}) = viewModelScope.launch {
+        c.settings.setLimit(platform, v)
         onSaved()
     }
 
@@ -137,24 +157,29 @@ data class BlocksState(
     val schedules: List<Schedule> = emptyList(),
     val segments: List<TimelineSegment> = emptyList(),
     val nowMinute: Int = 0,
-    val decision: BlockDecision = BlockDecision.Open,
+    val decisions: Map<Platform, BlockDecision> = Platform.entries.associateWith { BlockDecision.Open },
+    val counts: PlatformCounts = PlatformCounts(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BlocksViewModel(private val c: AppContainer) : ViewModel() {
     private val clock = clockFlow()
-    private val count = clock.map { it.toLocalDate() }.distinctUntilChanged().flatMapLatest { c.usage.observeCount(it) }
+    private val counts = clock.map { it.toLocalDate() }.distinctUntilChanged().flatMapLatest { c.usage.observeCounts(it) }
 
-    val state: StateFlow<BlocksState> = combine(clock, c.settings.settings, c.schedules.schedules, count) { now, s, schedules, count ->
+    val state: StateFlow<BlocksState> = combine(clock, c.settings.settings, c.schedules.schedules, counts) { now, s, schedules, counts ->
         val config = s.blockConfig(schedules)
+        val zoned = now.atZone(ZoneId.systemDefault())
         BlocksState(
             settings = s,
             schedules = schedules,
             segments = DayTimeline.segments(config, now.dayOfWeek),
             nowMinute = TimeWindow.minuteOf(now),
-            decision = BlockEngine.evaluate(config.copy(cooldownEnabled = false), now.atZone(ZoneId.systemDefault()), count),
+            decisions = Platform.entries.associateWith { p -> BlockEngine.evaluate(config.copy(cooldownEnabled = false), zoned, p, counts[p]) },
+            counts = counts,
         )
     }.stateIn(this, BlocksState())
+
+    fun setLimit(platform: Platform, v: Int) = viewModelScope.launch { c.settings.setLimit(platform, v) }
 
     fun setNightLock(on: Boolean) = viewModelScope.launch { c.settings.setNightLock(on) }
     fun setNightWindow(start: Int, end: Int) = viewModelScope.launch { c.settings.setNightWindow(start, end) }
@@ -195,7 +220,7 @@ class BattleViewModel(private val c: AppContainer) : ViewModel() {
 
     val state: StateFlow<BattleState> = combine(date, c.settings.settings, c.usage.observeDayTotals(), c.challenges.runs, summaries) { today, s, totals, runs, sums ->
         val first = s.firstDay(today)
-        val limit = s.dailyLimit
+        val limit = s.combinedLimit
         val evaluated = runs.mapNotNull { run ->
             val ch = ChallengeCatalog.byId(run.challengeId) ?: return@mapNotNull null
             val progress = if (run.status == ChallengeStatus.ACTIVE) {
@@ -253,8 +278,12 @@ data class ProgressState(
     val byPlatform: Map<Platform, Int> = emptyMap(),
     val watchByPlatform: Map<Platform, Long> = emptyMap(),
     val week: List<Pair<LocalDate, DayResult>> = emptyList(),
-    val limit: Int = 50,
+    val instagramLimit: Int = 50,
+    val youtubeLimit: Int = 50,
 ) {
+    fun count(p: Platform): Int = byPlatform[p] ?: 0
+    fun limit(p: Platform): Int = if (p == Platform.INSTAGRAM) instagramLimit else youtubeLimit
+
     val canGoForward: Boolean
         get() = when (mode) {
             ProgressMode.DAILY -> anchor.isBefore(today)
@@ -302,10 +331,11 @@ class ProgressViewModel(private val c: AppContainer) : ViewModel() {
             byPlatform = StatsAggregator.byPlatform(reels),
             watchByPlatform = StatsAggregator.watchByPlatform(watch.filter { it.kind == WatchKind.SHORT_FORM }),
             week = StreakCalculator.weekOf(a).let { days ->
-                val results = StreakCalculator.weekResults(a, totals, s.dailyLimit, today, s.firstDay(today))
+                val results = StreakCalculator.weekResults(a, totals, s.combinedLimit, today, s.firstDay(today))
                 days.zip(results)
             },
-            limit = s.dailyLimit,
+            instagramLimit = s.instagramLimit,
+            youtubeLimit = s.youtubeLimit,
         )
     }.stateIn(this, ProgressState())
 
@@ -325,11 +355,14 @@ class ProgressViewModel(private val c: AppContainer) : ViewModel() {
 class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     val settings: StateFlow<AppSettings?> = c.settings.settings.stateIn(this, null)
 
-    /** Saves a new daily limit, then calls [onSaved] (e.g. to refresh the widget with the stored value). */
-    fun setDailyLimit(v: Int, onSaved: () -> Unit = {}) = viewModelScope.launch {
-        c.settings.setDailyLimit(v)
+    /** Saves one platform's daily limit, then calls [onSaved] (e.g. to refresh the widget). */
+    fun setLimit(platform: Platform, v: Int, onSaved: () -> Unit = {}) = viewModelScope.launch {
+        c.settings.setLimit(platform, v)
         onSaved()
     }
+
+    fun setGlassTranslucency(v: Float) = viewModelScope.launch { c.settings.setGlassTranslucency(v) }
+    fun setIslandEnabled(v: Boolean) = viewModelScope.launch { c.settings.setIslandEnabled(v) }
 
     fun parseDailyLimit(raw: String): Int? = AppSettings.parseDailyLimit(raw)
     fun setPillEnabled(v: Boolean) = viewModelScope.launch { c.settings.setPillEnabled(v) }

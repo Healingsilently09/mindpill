@@ -79,19 +79,26 @@ fun ProgressScreen(onSettings: () -> Unit) {
                 }
             }
         }
+        // Three separate systems: Reels and Shorts are counted against their own limits, long
+        // videos are timed against theirs.
         item("pr4") {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Total Reels", "${s.totalReels}", if (s.mode == ProgressMode.DAILY) "limit ${s.limit}" else "avg ${s.totalReels / 7}/day", Modifier.weight(1f))
-                StatCard("Time Spent", StatsAggregator.formatDuration(s.watchMs), "on Reels & Shorts", Modifier.weight(1f))
+                Platform.entries.forEach { p ->
+                    val n = s.count(p)
+                    StatCard(
+                        p.feedName,
+                        "$n",
+                        if (s.mode == ProgressMode.DAILY) "limit ${s.limit(p)}" else "avg ${n / 7}/day · limit ${s.limit(p)}",
+                        Modifier.weight(1f),
+                    )
+                }
             }
         }
         item("pr5") {
-            StatCard(
-                "Long videos",
-                StatsAggregator.formatDuration(s.longWatchMs),
-                "deep-dive YouTube viewing, tracked apart from Shorts",
-                Modifier.fillMaxWidth(),
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard("Short-video time", StatsAggregator.formatDuration(s.watchMs), "Reels & Shorts", Modifier.weight(1f))
+                StatCard("Long videos", StatsAggregator.formatDuration(s.longWatchMs), "YouTube, timed apart", Modifier.weight(1f))
+            }
         }
         item("pr6") {
             MindCard {

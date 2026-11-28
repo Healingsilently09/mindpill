@@ -59,6 +59,7 @@ class FloatingOverlayService : Service() {
     private var shownSize: Int = -1
     private var shownMood: BrainMood? = null
     private var shownCount: Int = -1
+    private var shownSurface: Platform? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -81,7 +82,8 @@ class FloatingOverlayService : Service() {
                     if (surface == null) {
                         flowOf(null)
                     } else {
-                        val count = dateChanges().flatMapLatest { container.usage.observeCount(it) }
+                        // Only the platform on screen: IG count on Reels, YT count on Shorts.
+                        val count = dateChanges().flatMapLatest { container.usage.observeCount(it, surface) }
                         combine(container.settings.settings, count) { s, c -> Triple(surface, s, c) }
                     }
                 }
@@ -151,17 +153,20 @@ class FloatingOverlayService : Service() {
             hidePill()
             showPill(s.pillSize.dp)
         }
-        val mood = MoodCalculator.moodFor(count, s.dailyLimit)
+        val limit = s.limitFor(surface)
+        val mood = MoodCalculator.moodFor(count, limit)
         if (mood != shownMood) {
             brainView?.setImageResource(brainRes(mood))
             shownMood = mood
         }
         countView?.apply {
-            text = "$count/${s.dailyLimit}"
-            setTextColor(ContextCompat.getColor(context, pillTextColor(MoodCalculator.pillAlert(count, s.dailyLimit))))
-            if (shownCount in 0 until count) pulse(this)
+            text = "$count/$limit"
+            contentDescription = "${surface.feedName}: $count of $limit today"
+            setTextColor(ContextCompat.getColor(context, pillTextColor(MoodCalculator.pillAlert(count, limit))))
+            if (surface == shownSurface && shownCount in 0 until count) pulse(this)
         }
         shownCount = count
+        shownSurface = surface
     }
 
     /** Quick scale pulse on the counter when it goes up: hardware layer, no window re-layout. */

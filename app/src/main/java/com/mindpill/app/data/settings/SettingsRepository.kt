@@ -6,11 +6,13 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.mindpill.app.domain.Platform
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -23,7 +25,12 @@ class SettingsRepository(context: Context) {
     private val store = context.applicationContext.dataStore
 
     private object Keys {
-        val dailyLimit = intPreferencesKey("daily_limit")
+        /** Legacy shared limit (before per-platform limits); seeds both new limits once. */
+        val legacyDailyLimit = intPreferencesKey("daily_limit")
+        val instagramLimit = intPreferencesKey("instagram_limit")
+        val youtubeLimit = intPreferencesKey("youtube_limit")
+        val glass = floatPreferencesKey("glass_translucency")
+        val island = booleanPreferencesKey("dynamic_island")
         val pillEnabled = booleanPreferencesKey("pill_enabled")
         val pillSize = stringPreferencesKey("pill_size")
         val manualLock = booleanPreferencesKey("manual_lock")
@@ -50,7 +57,10 @@ class SettingsRepository(context: Context) {
     val settings: Flow<AppSettings> = store.data.map { p ->
         val d = AppSettings()
         AppSettings(
-            dailyLimit = p[Keys.dailyLimit] ?: d.dailyLimit,
+            instagramLimit = p[Keys.instagramLimit] ?: p[Keys.legacyDailyLimit] ?: d.instagramLimit,
+            youtubeLimit = p[Keys.youtubeLimit] ?: p[Keys.legacyDailyLimit] ?: d.youtubeLimit,
+            glassTranslucency = (p[Keys.glass] ?: d.glassTranslucency).coerceIn(0f, 1f),
+            islandEnabled = p[Keys.island] ?: d.islandEnabled,
             pillEnabled = p[Keys.pillEnabled] ?: d.pillEnabled,
             pillSize = p[Keys.pillSize]?.let { runCatching { PillSize.valueOf(it) }.getOrNull() } ?: d.pillSize,
             manualLock = p[Keys.manualLock] ?: d.manualLock,
@@ -85,9 +95,12 @@ class SettingsRepository(context: Context) {
         if (it[Keys.firstUseDay] == null) it[Keys.firstUseDay] = LocalDate.now().toEpochDay()
     }
 
-    suspend fun setDailyLimit(v: Int) = edit {
-        it[Keys.dailyLimit] = v.coerceIn(AppSettings.MIN_LIMIT, AppSettings.MAX_LIMIT)
+    suspend fun setLimit(platform: Platform, v: Int) = edit {
+        val key = if (platform == Platform.INSTAGRAM) Keys.instagramLimit else Keys.youtubeLimit
+        it[key] = v.coerceIn(AppSettings.MIN_LIMIT, AppSettings.MAX_LIMIT)
     }
+    suspend fun setGlassTranslucency(v: Float) = edit { it[Keys.glass] = v.coerceIn(0f, 1f) }
+    suspend fun setIslandEnabled(v: Boolean) = edit { it[Keys.island] = v }
     suspend fun setPillEnabled(v: Boolean) = edit { it[Keys.pillEnabled] = v }
     suspend fun setPillSize(v: PillSize) = edit { it[Keys.pillSize] = v.name }
     suspend fun setManualLock(v: Boolean) = edit { it[Keys.manualLock] = v }

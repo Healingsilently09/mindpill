@@ -18,6 +18,18 @@ interface ReelEventDao {
     @Query("SELECT COUNT(*) FROM reel_events WHERE epochDay = :day")
     suspend fun count(day: Long): Int
 
+    @Query("SELECT COUNT(*) FROM reel_events WHERE epochDay = :day AND platform = :platform")
+    fun observeCountFor(day: Long, platform: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM reel_events WHERE epochDay = :day AND platform = :platform")
+    suspend fun countFor(day: Long, platform: String): Int
+
+    @Query("SELECT epochDay AS day, platform AS platform, COUNT(*) AS total FROM reel_events GROUP BY epochDay, platform")
+    fun observePlatformDayTotals(): Flow<List<PlatformDayTotalRow>>
+
+    @Query("SELECT epochDay AS day, platform AS platform, COUNT(*) AS total FROM reel_events GROUP BY epochDay, platform")
+    suspend fun platformDayTotals(): List<PlatformDayTotalRow>
+
     @Query("SELECT * FROM reel_events WHERE epochDay BETWEEN :from AND :to ORDER BY timestamp")
     fun observeBetween(from: Long, to: Long): Flow<List<ReelEventEntity>>
 

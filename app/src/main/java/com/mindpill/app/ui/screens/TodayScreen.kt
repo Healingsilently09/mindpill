@@ -22,7 +22,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mindpill.app.domain.MoodCalculator
+import com.mindpill.app.ui.FeedToday
 import com.mindpill.app.ui.LongVideoToday
+import com.mindpill.app.domain.Platform
 import com.mindpill.app.ui.TodayViewModel
 import com.mindpill.app.domain.LongVideoPolicy
 import com.mindpill.app.domain.StatsAggregator
@@ -51,28 +53,29 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
     // Read off the main thread on every resume; defaults to "on" so the warning never flashes.
     val trackingOn by rememberSystemCheck(SystemChecks.ACCESSIBILITY, default = true)
     val gate = rememberStrictGate(s.strictLock)
-    var editingLimit by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Platform?>(null) }
     // Lowering is instant; raising goes through Strict Lock (and the PIN, if one is set).
-    val applyLimit: (Int) -> Unit = { v ->
+    val applyLimit: (Platform, Int) -> Unit = { platform, v ->
+        val current = s.feed(platform).limit
         val target = v.coerceIn(AppSettings.MIN_LIMIT, AppSettings.MAX_LIMIT)
-        val commit = { vm.setDailyLimit(target) { MindPillWidgetProvider.requestUpdate(context) } }
+        val commit = { vm.setLimit(platform, target) { MindPillWidgetProvider.requestUpdate(context) } }
         when {
-            target > s.limit -> gate.request("Raise your daily limit to $target") { commit() }
-            target < s.limit -> commit()
+            target > current -> gate.request("Raise your ${platform.feedName} limit to $target") { commit() }
+            target < current -> commit()
         }
     }
-    if (editingLimit) {
+    editing?.let { platform ->
         LimitEditorDialog(
-            limit = s.limit,
+            platform = platform,
+            limit = s.feed(platform).limit,
             atLimitEnabled = s.atLimitEnabled,
-            onApply = applyLimit,
+            onApply = { applyLimit(platform, it) },
             onAtLimit = { on -> if (on) vm.setAtLimit(true) else gate.request("Turn off At My Limit") { vm.setAtLimit(false) } },
-            onDismiss = { editingLimit = false },
+            onDismiss = { editing = null },
         )
     }
-    val mood = MoodCalculator.moodFor(s.count, s.limit)
+    val mood = MoodCalculator.moodForFraction(s.worstFraction)
     val status = MoodCalculator.statusFor(mood)
-    val left = MoodCalculator.remaining(s.count, s.limit)
 
     MindScreen("Today", s.today.format(DATE_FORMAT), onSettings = onSettings) {
         if (!trackingOn) item("tracking") {
@@ -90,59 +93,37 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
             }
         }
 
-        item("ring") { MindCard {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                ProgressRing(fraction = MoodCalculator.fraction(s.count, s.limit), color = status.color(), size = 200.dp, stroke = 16.dp) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("${s.count}", style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Bold, color = MindColors.TextPrimary)
-                        Text(
-                            if (left > 0) "$left left of ${s.limit}" else "Limit of ${s.limit} reached",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = status.color(),
-                        )
-                        Text("reels & shorts today", style = MaterialTheme.typography.bodySmall, color = MindColors.TextMuted)
-                    }
+        // Three independent systems: Instagram Reels, YouTube Shorts (counts) and long videos (time).
+        item("feeds") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ListGap)) {
+                s.feeds.forEach { feed ->
+                    FeedCard(
+                        feed = feed,
+                        onLower = { applyLimit(feed.platform, feed.limit - 1) },
+                        onRaise = { applyLimit(feed.platform, feed.limit + 1) },
+                        onEdit = { editing = feed.platform },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Spacer(Modifier.height(16.dp))
-                StreakBadge(s.streak)
-                Spacer(Modifier.height(10.dp))
-                QuickLimitControl(
-                    limit = s.limit,
-                    onLower = { applyLimit(s.limit - 1) },
-                    onRaise = { applyLimit(s.limit + 1) },
-                    onEdit = { editingLimit = true },
-                )
             }
-        } }
+        }
 
         item("mood") { MindCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BrainMascot(mood, size = 96.dp)
+                BrainMascot(mood, size = 88.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     SectionLabel("Brain mood")
                     Text(mood.label, style = MaterialTheme.typography.headlineSmall, color = status.color())
                     Text(mood.message, style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    StreakBadge(s.streak)
                 }
             }
         } }
 
-        if (s.decision.blocked) item("locked") {
-            MindCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lock, null, tint = MindColors.Accent)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("Locked now · ${s.decision.reason?.title}", style = MaterialTheme.typography.titleMedium, color = MindColors.Accent)
-                        val until = s.decision.until?.format(TIME_FORMAT)
-                        Text(
-                            listOfNotNull(s.decision.detail, until?.let { "until $it" }).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MindColors.TextSecondary,
-                        )
-                    }
-                }
-            }
+        s.feeds.filter { it.decision.blocked }.forEach { feed ->
+            item("locked-${feed.platform.name}") { LockedCard(feed) }
         }
 
         item("lock") { MindCard {
@@ -216,32 +197,89 @@ private fun LongVideoCard(long: LongVideoToday) {
     }
 }
 
-/** Daily reel limit at a glance: −/+ steps right under the streak, tap the value for presets. */
+/**
+ * One feed's day at a glance: its own ring, count, what's left of its own limit, and a −/+
+ * adjuster (tap the limit for presets). Instagram and YouTube never share a number.
+ */
 @Composable
-private fun QuickLimitControl(limit: Int, onLower: () -> Unit, onRaise: () -> Unit, onEdit: () -> Unit) {
+private fun FeedCard(feed: FeedToday, onLower: () -> Unit, onRaise: () -> Unit, onEdit: () -> Unit, modifier: Modifier = Modifier) {
+    val status = MoodCalculator.statusFor(MoodCalculator.moodForFraction(feed.fraction))
+    val brand = if (feed.platform == Platform.INSTAGRAM) MindColors.Instagram else MindColors.YouTube
+    MindCard(modifier, contentPadding = 14.dp) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                feed.platform.feedName,
+                style = MaterialTheme.typography.labelLarge,
+                color = brand,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(8.dp))
+            ProgressRing(fraction = feed.fraction, color = status.color(), size = 112.dp, stroke = 10.dp) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${feed.count}", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = MindColors.TextPrimary)
+                    Text("of ${feed.limit}", style = MaterialTheme.typography.bodySmall, color = MindColors.TextMuted)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (feed.left > 0) "${feed.left} left today" else "Limit reached",
+                style = MaterialTheme.typography.bodySmall,
+                color = status.color(),
+            )
+            Spacer(Modifier.height(8.dp))
+            QuickLimitControl(feed.platform, feed.limit, onLower, onRaise, onEdit)
+        }
+    }
+}
+
+/** −/+ steps for one feed's limit; tap the value for presets and a custom number. */
+@Composable
+private fun QuickLimitControl(platform: Platform, limit: Int, onLower: () -> Unit, onRaise: () -> Unit, onEdit: () -> Unit) {
     Row(
-        Modifier.glass(RoundedCornerShape(50), elevation = 0.dp).padding(horizontal = 4.dp),
+        Modifier.glass(RoundedCornerShape(50), elevation = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onLower, enabled = limit > AppSettings.MIN_LIMIT, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Rounded.Remove, "Lower daily limit", Modifier.size(18.dp))
+        IconButton(onClick = onLower, enabled = limit > AppSettings.MIN_LIMIT, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Rounded.Remove, "Lower ${platform.feedName} limit", Modifier.size(16.dp))
         }
         Row(
-            Modifier.clip(RoundedCornerShape(50)).clickable(onClickLabel = "Edit daily limit", onClick = onEdit).padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.clip(RoundedCornerShape(50)).clickable(onClickLabel = "Edit ${platform.feedName} limit", onClick = onEdit).padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Tune, null, Modifier.size(16.dp), tint = MindColors.Accent)
-            Spacer(Modifier.width(6.dp))
-            Text("Limit $limit / day", style = MaterialTheme.typography.labelLarge, color = MindColors.TextPrimary)
+            Icon(Icons.Rounded.Tune, null, Modifier.size(14.dp), tint = MindColors.Accent)
+            Spacer(Modifier.width(4.dp))
+            Text("$limit/day", style = MaterialTheme.typography.labelMedium, color = MindColors.TextPrimary)
         }
-        IconButton(onClick = onRaise, enabled = limit < AppSettings.MAX_LIMIT, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Rounded.Add, "Raise daily limit", Modifier.size(18.dp))
+        IconButton(onClick = onRaise, enabled = limit < AppSettings.MAX_LIMIT, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Rounded.Add, "Raise ${platform.feedName} limit", Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun LockedCard(feed: FeedToday) {
+    val d = feed.decision
+    MindCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Lock, null, tint = MindColors.Accent)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("${feed.platform.feedName} locked · ${d.reason?.title}", style = MaterialTheme.typography.titleMedium, color = MindColors.Accent)
+                val until = d.until?.format(TIME_FORMAT)
+                Text(
+                    listOfNotNull(d.detail, until?.let { "until $it" }).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MindColors.TextSecondary,
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun LimitEditorDialog(
+    platform: Platform,
     limit: Int,
     atLimitEnabled: Boolean,
     onApply: (Int) -> Unit,
@@ -253,13 +291,13 @@ private fun LimitEditorDialog(
         containerColor = MindColors.GlassStrong,
         title = {
             DialogBackdropBlur()
-            Text("Daily reel limit")
+            Text("${platform.feedName} limit")
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DailyLimitPicker(current = limit, parse = AppSettings::parseDailyLimit, onApply = onApply)
-                ToggleRow(Icons.Rounded.Speed, "At My Limit", "Auto-lock Reels & Shorts at $limit", atLimitEnabled, onAtLimit)
-                Text("Raising the limit or turning auto-lock off follows your Strict Lock and PIN.", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
+                ToggleRow(Icons.Rounded.Speed, "At My Limit", "Auto-lock each feed at its own limit", atLimitEnabled, onAtLimit)
+                Text("Only ${platform.feedName} is counted against this limit. Raising it or turning auto-lock off follows your Strict Lock and PIN.", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
