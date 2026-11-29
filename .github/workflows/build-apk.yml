@@ -56,12 +56,17 @@ jobs:
       - name: Unit tests and optimised release build
         run: ./gradlew test assembleRelease --stacktrace
 
-      - name: Report network permissions
+      - name: Privacy check (no microphone, camera or location)
         run: |
-          # INTERNET is expected now (optional account + cloud backup); list what ships, for review.
           MANIFEST=$(find app/build/intermediates -path '*merged_manifest*release*' -name AndroidManifest.xml | head -1)
           if [ -z "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then echo "Merged release manifest not found" && exit 1; fi
+          # List what ships, for review (INTERNET is expected: optional account + cloud backup).
           grep -o 'uses-permission[^>]*' "$MANIFEST" | sort
+          for p in RECORD_AUDIO CAMERA ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION; do
+            if grep -q "android.permission.$p\"" "$MANIFEST"; then
+              echo "Forbidden permission $p found in merged manifest" && exit 1
+            fi
+          done
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4

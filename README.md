@@ -4,6 +4,7 @@
 
 - **Works fully offline.** Counting, locks, the 18+ Shield, Study Mode, Calm audio and alarms never need a network. Screen content (including browser addresses) is processed on the device and never sent anywhere.
 - **Account optional.** Without one, everything lives only in Room and DataStore on the phone (excluded from Android's own cloud backups and device transfer). Sign in with Google and/or an SMS code to back up and restore your progress; see [Accounts & cloud backup](#accounts--cloud-backup).
+- **No microphone, camera or location.** MindPill never records audio, uses a camera or reads your location: those permissions are stripped from the app (even if a library asks for them) and CI fails the build if one ever appears. Its only sensor is the accelerometer, used just while an alarm rings for the optional flip/shake to snooze or dismiss.
 - **No ads, no analytics.**
 
 ## Built By
