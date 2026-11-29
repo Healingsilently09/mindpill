@@ -239,7 +239,7 @@ private fun SyncCard(sync: SyncStatus, busy: Boolean, onSync: () -> Unit) {
  * phone. Kept in plain `remember` (not saved instance state) so it never lands in a saved Bundle.
  */
 @Composable
-private fun PassphraseCard(
+internal fun PassphraseCard(
     existing: Boolean,
     busy: Boolean,
     onCreate: (String, String) -> Unit,
@@ -348,7 +348,7 @@ private fun PassphraseCard(
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null

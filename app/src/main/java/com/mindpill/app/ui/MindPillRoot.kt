@@ -271,6 +271,9 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
                 else -> saved.SaveableStateProvider(top.name) {
                     PushedScreen(
                         screen = top,
+                        // Before the tabs exist this is the very first launch: the wizard then
+                        // opens with the optional Google sign-in (re-runs from Settings skip it).
+                        firstRun = !tabsReady,
                         onBack = pop,
                         onRunWizard = { push(Screen.ONBOARDING) },
                         onAccount = { push(Screen.ACCOUNT) },
@@ -309,6 +312,7 @@ private fun AnimatedContentTransitionScope<List<Screen>>.stackSlide(): ContentTr
 @Composable
 private fun PushedScreen(
     screen: Screen,
+    firstRun: Boolean,
     onBack: () -> Unit,
     onRunWizard: () -> Unit,
     onAlarmSettings: () -> Unit,
@@ -319,7 +323,7 @@ private fun PushedScreen(
         Screen.SETTINGS -> SettingsScreen(onBack = onBack, onRunWizard = onRunWizard, onAccount = onAccount)
         Screen.ACCOUNT -> LoginScreen(onBack = onBack)
         Screen.ALARM_SETTINGS -> AlarmSettingsScreen(onBack = onBack)
-        Screen.ONBOARDING -> OnboardingScreen(onDone = onOnboardingDone)
+        Screen.ONBOARDING -> OnboardingScreen(onDone = onOnboardingDone, offerSignIn = firstRun)
     }
 }
 

@@ -74,7 +74,7 @@ The **Brain Mascot** changes mood with the share of a daily limit you've used, f
 
 ## Accounts & cloud backup
 
-Optional, in **Settings → Account & cloud backup**:
+Optional: offered as the first step of setup on first launch (**Continue with Google**, or **Continue offline** to skip), and any time later in **Settings → Account & cloud backup**:
 
 - **Sign in with Google**, the only sign-in method: Android's Credential Manager, pick an account from the system sheet, no password and no phone number. An account made with an SMS code in an older version stays signed in and asks you to **Link Google**, which keeps the same account and backup.
 - **Backup and restore by merging.** On every sign-in, on app start and when you leave the app (at most every 15 minutes), this phone's progress is merged with the account's backup, both ways. Records merge by identity, so nothing is lost or counted twice: reels and watch time are unions, finished challenge results beat in-progress ones, study days keep the fuller record, and the most recent settings edit wins. Signing out keeps everything on the phone.
