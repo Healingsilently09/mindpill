@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    HTTPS only, for every host and every build. Plain HTTP is refused by the platform before a
+    connection is made, and only the system's certificate authorities are trusted: a certificate a
+    user (or malware) installs on the phone can't be used to intercept MindPill's sign-in or
+    backup traffic. The only hosts MindPill talks to are Google's (Firebase Auth / Firestore /
+    App Check), whose certificates rotate, so they aren't pinned.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

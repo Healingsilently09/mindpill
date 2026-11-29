@@ -1,36 +1,92 @@
 rules_version = '2';
 
-// MindPill accounts: each signed-in user can read and write only their own documents.
-// The backup is end-to-end encrypted on the phone: these documents hold only ciphertext,
+// MindPill accounts. Each signed-in user can read and write only their own documents, and only
+// in the exact shape the app writes: fixed field names, types and sizes. Everything else is
+// denied. The backup is end-to-end encrypted on the phone, so these documents hold ciphertext,
 // a salt and a key check, never readable progress, settings or personal details.
+//
+// App Check (genuine app on a real device) is enforced per service in the Firebase console,
+// not here: see the README.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function signedIn(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Epoch milliseconds after 2020 and not far in the future (allows for clock drift).
+    function isTime(t) {
+      return t is int && t > 1577836800000 && t < request.time.toMillis() + 86400000;
+    }
+
+    function data() {
+      return request.resource.data;
+    }
+
     match /users/{uid} {
-      function owner() {
-        return request.auth != null && request.auth.uid == uid;
+      // Profile: which sign-in methods are linked, and when. No name, email or phone.
+      function validProfile() {
+        return data().keys().hasOnly(['providers', 'createdAt', 'updatedAt'])
+          && data().keys().hasAll(['providers', 'createdAt', 'updatedAt'])
+          && data().providers is list
+          && data().providers.size() <= 2
+          && data().providers.toSet().hasOnly(['GOOGLE', 'PHONE'])
+          && isTime(data().createdAt)
+          && isTime(data().updatedAt)
+          && data().createdAt <= data().updatedAt;
       }
 
-      // Profile: linked sign-in methods and timestamps only.
-      allow read, delete: if owner();
-      allow create, update: if owner()
-        && request.resource.data.keys().hasOnly(['providers', 'createdAt', 'updatedAt']);
+      allow get, delete: if signedIn(uid);
+      allow create: if signedIn(uid) && validProfile();
+      // The creation time can't be rewritten.
+      allow update: if signedIn(uid) && validProfile()
+        && (!('createdAt' in resource.data) || data().createdAt == resource.data.createdAt);
 
-      // Backup header (salt, iterations, key check, generation, chunk count).
+      // Backup header: public parameters of the encryption, no secrets.
       match /backup/meta {
-        allow read, delete: if owner();
-        allow create, update: if owner()
-          && request.resource.data.keys().hasOnly(['format', 'kdf', 'iterations', 'salt', 'check', 'gen', 'chunks', 'updatedAt', 'upload'])
-          && request.resource.data.salt is bytes
-          && request.resource.data.check is bytes;
+        function validMeta() {
+          return data().keys().hasOnly(['format', 'kdf', 'iterations', 'salt', 'check', 'gen', 'chunks', 'updatedAt', 'upload'])
+            && data().keys().hasAll(['format', 'kdf', 'iterations', 'salt', 'check', 'gen', 'chunks', 'updatedAt', 'upload'])
+            && data().format == 1
+            && data().kdf == 'PBKDF2-HMAC-SHA256'
+            && data().iterations is int && data().iterations >= 100000 && data().iterations <= 10000000
+            && data().salt is bytes && data().salt.size() == 16
+            && data().check is bytes && data().check.size() >= 44 && data().check.size() <= 128
+            && data().gen is int && data().gen >= 0
+            && data().chunks is int && data().chunks >= 0 && data().chunks <= 64
+            && isTime(data().updatedAt)
+            && data().upload is string && data().upload.size() <= 32;
+        }
+
+        allow get, delete: if signedIn(uid);
+        allow create: if signedIn(uid) && validMeta();
+        // Every upload moves the generation forward (no rollback to an older backup). A header
+        // from before encryption has no generation and may be replaced once.
+        allow update: if signedIn(uid) && validMeta()
+          && (!(resource.data.get('gen', null) is int) || data().gen > resource.data.gen);
       }
 
-      // Ciphertext slices, each under Firestore's 1 MiB document limit.
+      // Ciphertext slices: written once, never edited, each at most 700 KiB.
+      // Id: {generation}_{upload id, 16 hex}_{index}, matching the fields inside.
       match /backup_chunks/{chunk} {
-        allow read, delete: if owner();
-        allow create, update: if owner()
-          && request.resource.data.keys().hasOnly(['gen', 'upload', 'data'])
-          && request.resource.data.data is bytes;
+        function validChunk() {
+          let parts = chunk.split('_');
+          return chunk.matches('^[0-9]{1,18}_[0-9a-f]{16}_[0-9]{1,2}$')
+            && data().keys().hasOnly(['gen', 'upload', 'data'])
+            && data().keys().hasAll(['gen', 'upload', 'data'])
+            && data().gen is int && data().gen >= 0
+            && string(data().gen) == parts[0]
+            && data().upload is string && data().upload == parts[1]
+            && data().data is bytes && data().data.size() > 0 && data().data.size() <= 716800;
+        }
+
+        // Listing is needed to clean up old generations; it only ever shows this user's chunks.
+        allow get, list, delete: if signedIn(uid);
+        allow create: if signedIn(uid) && validChunk();
+        allow update: if false;
       }
     }
+
+    // Anything not matched above (other paths, other users) is denied.
   }
 }

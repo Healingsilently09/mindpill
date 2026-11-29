@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.FirebaseTooManyRequestsException
@@ -20,6 +21,8 @@ import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.MemoryCacheSettings
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.TimeUnit
@@ -44,6 +47,30 @@ internal fun firebaseError(e: Exception): Exception = when (e) {
     is FirebaseTooManyRequestsException -> UserFacingException(AuthErrors.TOO_MANY)
     is FirebaseNetworkException -> UserFacingException(AuthErrors.OFFLINE)
     else -> e
+}
+
+/**
+ * Locks Firebase down before anything uses it (call once, first thing in Application.onCreate):
+ *  - App Check: every Auth and Firestore request carries a short-lived token proving it comes
+ *    from the genuine, unmodified MindPill on a real device (Play Integrity), so a script with the
+ *    project's public API key can't talk to the backend once enforcement is on in the console;
+ *  - Firestore keeps no disk cache: documents (ciphertext and the profile) are held in memory
+ *    only for the session, so nothing from the cloud is left in the app's storage.
+ * Does nothing in a build without a Firebase project.
+ */
+fun installFirebaseHardening(context: Context) {
+    if (!firebaseConfigured(context)) return
+    runCatching {
+        FirebaseAppCheck.getInstance().apply {
+            installAppCheckProviderFactory(appCheckProviderFactory())
+            setTokenAutoRefreshEnabled(true)
+        }
+    }
+    runCatching {
+        FirebaseFirestore.getInstance().firestoreSettings = FirebaseFirestoreSettings.Builder()
+            .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build())
+            .build()
+    }
 }
 
 /** True when this build carries a Firebase project (google-services.json was present at build time). */

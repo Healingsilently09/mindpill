@@ -124,6 +124,8 @@ class EncryptedCloudStore(
         val generation = base.generation + 1
         val sealed = withContext(Dispatchers.Default) { Crypto.seal(key, SnapshotCodec.encode(merged), payloadLabel(uid, generation)) }
         val chunks = (sealed.indices step chunkBytes).map { sealed.copyOfRange(it, minOf(it + chunkBytes, sealed.size)) }
+        // The server rules cap a backup at MAX_CHUNKS slices (about 44 MiB compressed).
+        if (chunks.size > MAX_CHUNKS) throw UserFacingException("Your backup has grown too large to upload.")
         val next = base.copy(generation = generation, chunks = chunks.size, updatedAt = clock())
         if (!remote.commit(uid, base.generation, next, chunks)) {
             loaded.remove(uid)
@@ -190,6 +192,8 @@ class EncryptedCloudStore(
         const val DEFAULT_ITERATIONS = 600_000
         /** Under Firestore's 1 MiB document limit with room for the other fields. */
         const val CHUNK_BYTES = 700 * 1024
+        /** Same limit as firebase/firestore.rules. */
+        const val MAX_CHUNKS = 64
         const val WRONG_PASSPHRASE = "That passphrase doesn't open this backup."
         private val CHECK = "mindpill-backup-key-check-v1".toByteArray()
     }

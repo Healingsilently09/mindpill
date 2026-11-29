@@ -69,6 +69,8 @@ class MindPillApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // App Check and no Firestore disk cache, before any Firebase call.
+        com.mindpill.app.account.installFirebaseHardening(this)
         container = AppContainer(this)
         appScope.launch { container.settings.ensureFirstUseDay() }
         // State that must outlive the process: running/paused timers (their end times keep

@@ -13,3 +13,12 @@
 *.keystore
 *.jks
 .kotlin/
+
+# Firebase project config: never committed (CI writes it from the GOOGLE_SERVICES_JSON secret).
+google-services.json
+**/google-services.json
+
+# Firestore rules test dependencies
+node_modules/
+firebase-debug.log
+firestore-debug.log
