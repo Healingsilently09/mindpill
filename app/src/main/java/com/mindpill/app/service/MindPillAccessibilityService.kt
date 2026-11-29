@@ -831,6 +831,9 @@ class MindPillAccessibilityService : AccessibilityService() {
                 while (true) batch.add(reelWrites.tryReceive().getOrNull() ?: break)
                 withContext(NonCancellable + Dispatchers.IO) { runCatching { container.usage.recordReels(batch) } }
             }
+            // Signed in: back up while you scroll too, not only when MindPill is opened or closed
+            // (at most every 15 minutes; nothing happens until a backup passphrase exists).
+            (application as com.mindpill.app.MindPillApp).appScope.launch { runCatching { container.auth.syncIfDue() } }
             // Widget: trailing refresh, at most one broadcast per WIDGET_MIN_MS while you swipe.
             val now = SystemClock.uptimeMillis()
             if (now >= widgetDueAt) {

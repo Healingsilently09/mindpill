@@ -397,11 +397,24 @@ private fun DiagnosticsCard() {
     }
 }
 
+private fun accountLine(context: android.content.Context): String = when (val s = context.appContainer.auth.state.value) {
+    com.mindpill.app.account.AuthState.NotConfigured -> "not set up in this build"
+    com.mindpill.app.account.AuthState.SignedOut -> "signed out (nothing is backed up)"
+    is com.mindpill.app.account.AuthState.SignedIn -> "signed in, backup " + when (val sync = s.sync) {
+        is com.mindpill.app.account.SyncStatus.NeedsPassphrase -> if (sync.existing) "waiting for passphrase (restore)" else "OFF: no passphrase yet"
+        is com.mindpill.app.account.SyncStatus.Failed -> "FAILED: ${sync.message}"
+        is com.mindpill.app.account.SyncStatus.Done -> "ok, last at ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(sync.at))}"
+        com.mindpill.app.account.SyncStatus.Syncing -> "syncing now"
+        com.mindpill.app.account.SyncStatus.Idle -> "not synced yet this session"
+    }
+}
+
 private fun diagnosticsReport(context: android.content.Context): String {
     val pkg = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
     val header = listOf(
         "MindPill ${pkg?.versionName ?: "?"} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
         "Display ${"%.0f".format(com.mindpill.app.diagnostics.FrameStats.refreshHz)} Hz · counting service ${if (com.mindpill.app.LiveState.accessibilityConnected.value) "on" else "OFF"} · feed on screen: ${com.mindpill.app.LiveState.activeSurface.value?.name ?: "none"}",
+        "Account: ${accountLine(context)}",
         "-- Smoothness per screen --",
     )
     val frames = com.mindpill.app.diagnostics.FrameStats.report().ifEmpty { listOf("(no frames yet)") }
@@ -542,7 +555,16 @@ private fun AccountEntry(onOpen: () -> Unit) {
                     when (val s = state) {
                         com.mindpill.app.account.AuthState.NotConfigured -> "Not available in this build"
                         com.mindpill.app.account.AuthState.SignedOut -> "Sign in with Google to back up your progress, end-to-end encrypted"
-                        is com.mindpill.app.account.AuthState.SignedIn -> s.user.email ?: "Signed in"
+                        is com.mindpill.app.account.AuthState.SignedIn -> when (val sync = s.sync) {
+                            // Signed in is not backed up: nothing is uploaded until the passphrase exists.
+                            is com.mindpill.app.account.SyncStatus.NeedsPassphrase ->
+                                if (sync.existing) "⚠ Backup paused: tap and enter your passphrase to restore"
+                                else "⚠ Backup is OFF: tap and create your passphrase"
+                            is com.mindpill.app.account.SyncStatus.Failed -> "⚠ Backup failed: tap to see why"
+                            is com.mindpill.app.account.SyncStatus.Done ->
+                                "${s.user.email ?: "Signed in"} · backed up ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(sync.at))}"
+                            else -> s.user.email ?: "Signed in"
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MindColors.TextSecondary,
