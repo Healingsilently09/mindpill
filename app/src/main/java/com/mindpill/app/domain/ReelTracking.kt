@@ -27,7 +27,7 @@ class SwipeCounter(
     private val sessionGapMs: Long = 5 * 60_000L,
     private val cacheSize: Int = 256,
 ) {
-    private class Memory(cacheSize: Int) {
+    private class Memory(val cacheSize: Int) {
         var lastIndex = NO_INDEX
         var behind = 0
         var lastFingerprint: String? = null
@@ -40,24 +40,43 @@ class SwipeCounter(
     private val memories = HashMap<Platform, Memory>()
 
     /** Forgets everything (all platforms). */
-    fun reset() = memories.clear()
+    fun reset() {
+        memories.clear()
+        dirty = true
+    }
 
     /** The user left [platform] entirely (home, another app): its next visit starts fresh. */
     fun onAppExit(platform: Platform) {
-        memories.remove(platform)
+        if (memories.remove(platform) != null) dirty = true
     }
 
     /** The feed went out of view inside the app (sheet, profile, search): memory is kept a while. */
     fun onSurfaceLeft(platform: Platform, now: Long) {
-        memories[platform]?.let { if (it.leftAt == null) it.leftAt = now }
+        memories[platform]?.let {
+            if (it.leftAt == null) {
+                it.leftAt = now
+                dirty = true
+            }
+        }
     }
 
     /**
      * Returns true when this scroll event settles on a reel not seen before.
-     * [fingerprint] identifies the reel's content when it could be read (null otherwise).
+     * [fingerprint] identifies the reel's content when it could be read (null otherwise); it is
+     * hashed straight away, so no caption text is kept. [countable] is false for cards that take a
+     * place in the feed but are not reels you watched (ads): their position is tracked so the
+     * steps around them stay right, but they never count.
      */
-    fun onScroll(platform: Platform, fromIndex: Int, toIndex: Int, now: Long, fingerprint: String? = null): Boolean {
+    fun onScroll(
+        platform: Platform,
+        fromIndex: Int,
+        toIndex: Int,
+        now: Long,
+        fingerprint: String? = null,
+        countable: Boolean = true,
+    ): Boolean {
         val m = memoryFor(platform, now)
+        dirty = true
         val inFlight = fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex
         if (inFlight) return false
 
@@ -69,11 +88,11 @@ class SwipeCounter(
         if (!first && step == 0) return false // same reel, more events
         m.lastIndex = index
 
-        val fp = fingerprint?.takeUnless { it in m.ambiguous }
+        val fp = fingerprint?.let(::key)?.takeUnless { it in m.ambiguous }
         if (fp != null && fp == m.lastFingerprint && !first) {
             // The same text on two different reels can't identify either of them.
             m.ambiguous[fp] = Unit
-            return stepCount(m, step, now)
+            return stepCount(m, step, now, countable)
         }
         m.lastFingerprint = fp ?: m.lastFingerprint
         if (first) {
@@ -88,14 +107,14 @@ class SwipeCounter(
                 false
             } else {
                 m.behind = 0 // new content: we're at the front, wherever the index says
-                debounced(m, now, minIntervalMs)
+                countable && debounced(m, now, minIntervalMs)
             }
         }
-        return stepCount(m, step, now)
+        return stepCount(m, step, now, countable)
     }
 
     /** Position-only rule (no usable fingerprint). */
-    private fun stepCount(m: Memory, step: Int, now: Long): Boolean = when {
+    private fun stepCount(m: Memory, step: Int, now: Long, countable: Boolean): Boolean = when {
         step == -1 -> {
             m.behind++
             false
@@ -112,7 +131,7 @@ class SwipeCounter(
         }
         else -> {
             m.behind = 0
-            debounced(m, now, minIntervalMs) // at most one reel per settle
+            countable && debounced(m, now, minIntervalMs) // at most one reel per settle
         }
     }
 
@@ -133,8 +152,60 @@ class SwipeCounter(
         return existing ?: Memory(cacheSize).also { memories[platform] = it }
     }
 
+    // ---- Persistence ------------------------------------------------------------------------
+
+    /** True when memory changed since the last [snapshot] (the caller decides when to save). */
+    var dirty: Boolean = false
+        private set
+
+    /**
+     * The per-platform memory as plain text, so a restarted service (process death, reboot,
+     * accessibility re-enabled) picks up exactly where it left off. Fingerprints are hashes.
+     */
+    fun snapshot(now: Long): String {
+        dirty = false
+        return memories.entries.joinToString("\n") { (platform, m) ->
+            listOf(
+                platform.name, m.lastIndex.toString(), m.behind.toString(),
+                (m.leftAt ?: now).toString(), m.lastFingerprint.orEmpty(),
+                m.seen.keys.joinToString(LIST), m.ambiguous.keys.joinToString(LIST),
+            ).joinToString(FIELD)
+        }
+    }
+
+    /**
+     * Restores a [snapshot]. Each platform's memory counts as "left" at the time it was saved, so
+     * the usual [sessionGapMs] rule decides whether it still applies. Bad input is ignored.
+     */
+    fun restore(snapshot: String, now: Long) {
+        snapshot.lineSequence().filter { it.isNotBlank() }.forEach { line ->
+            runCatching {
+                val f = line.split(FIELD)
+                val platform = Platform.valueOf(f[0])
+                val leftAt = f[3].toLong()
+                if (now - leftAt > sessionGapMs || memories.containsKey(platform)) return@runCatching
+                val m = Memory(cacheSize)
+                m.lastIndex = f[1].toInt()
+                m.behind = f[2].toInt().coerceAtLeast(0)
+                m.leftAt = leftAt
+                m.lastFingerprint = f[4].ifEmpty { null }
+                f[5].split(LIST).filter { it.isNotEmpty() }.forEach { m.seen[it] = Unit }
+                f[6].split(LIST).filter { it.isNotEmpty() }.forEach { m.ambiguous[it] = Unit }
+                memories[platform] = m
+            }
+        }
+    }
+
     private companion object {
         const val NO_INDEX = Int.MIN_VALUE
+        const val FIELD = "\u0002"
+        const val LIST = "\u0003"
+
+        /** A short, one-way key for a fingerprint: memory (and the saved file) never hold captions. */
+        fun key(fingerprint: String): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(fingerprint.toByteArray())
+            return digest.take(8).joinToString("") { "%02x".format(it) }
+        }
     }
 }
 
@@ -159,8 +230,33 @@ object ReelFingerprint {
             .take(3)
             .toList()
         if (parts.isEmpty()) return null
-        return parts.joinToString("\u0001").lowercase()
+        return parts.joinToString("\u0001") { it.replace(whitespace, " ") }.lowercase()
     }
+
+    private val whitespace = Regex("""\s+""")
+}
+
+/**
+ * Tells a reel you watched apart from cards that only occupy a place in the feed. Ads in Reels and
+ * Shorts carry a "Sponsored" / "Ad" label or an advertiser call to action; such cards are tracked
+ * for position but never counted. Creator content with a "Paid partnership" or "Paid promotion"
+ * disclosure is still a reel and still counts.
+ */
+object ReelCardClassifier {
+    private val adLabels = setOf("sponsored", "ad", "ads", "promoted", "visit advertiser", "visit site")
+    private val adPrefixes = listOf("sponsored ·", "sponsored•", "sponsored -", "ad ·", "ad•", "ad -", "ad · ")
+
+    fun isAd(texts: List<String>): Boolean = texts.any { raw ->
+        val t = raw.trim().lowercase()
+        t in adLabels || adPrefixes.any { t.startsWith(it) }
+    }
+
+    /**
+     * True when a scrolled list looks like the full-screen Reels/Shorts pager rather than a
+     * comment sheet, share row, profile grid or home feed: it must fill most of the screen.
+     */
+    fun isFullScreenPager(width: Int, height: Int, screenWidth: Int, screenHeight: Int): Boolean =
+        screenWidth > 0 && screenHeight > 0 && width >= screenWidth * 0.9f && height >= screenHeight * 0.7f
 }
 
 /**

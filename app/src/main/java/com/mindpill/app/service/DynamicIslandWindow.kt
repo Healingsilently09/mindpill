@@ -187,21 +187,35 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
             islandWidth = width,
             islandHeight = height,
             gap = dp(6f),
+            cutoutPadding = dp(4f),
             pill = avoid,
         )
     }
 
-    /** Status bar height and the top display-cutout rectangles (punch-holes, notches). */
+    /**
+     * Status bar height and the top display-cutout rectangles (punch-holes, notches). OEM builds
+     * differ in what they report (some return no cutout from window metrics, or a 0 status-bar
+     * inset in immersive states), so this takes the most cautious answer from every source.
+     */
     private fun topInsets(): Pair<Int, List<ScreenBox>> {
+        val screenHeight = context.resources.displayMetrics.heightPixels
+        var status = statusBarHeight()
+        val rects = ArrayList<android.graphics.Rect>()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            val insets = wm.currentWindowMetrics.windowInsets
-            val status = insets.getInsets(android.view.WindowInsets.Type.statusBars()).top
-            val cutouts = insets.displayCutout?.boundingRects.orEmpty()
-                .filter { it.top <= status || it.top == 0 }
-                .map { ScreenBox(it.left, it.top, it.right, it.bottom) }
-            return (if (status > 0) status else statusBarHeight()) to cutouts
+            runCatching {
+                val insets = wm.currentWindowMetrics.windowInsets
+                status = maxOf(status, insets.getInsets(android.view.WindowInsets.Type.statusBars()).top)
+                insets.displayCutout?.boundingRects?.let(rects::addAll)
+            }
         }
-        return statusBarHeight() to emptyList()
+        if (rects.isEmpty() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            runCatching {
+                val dm = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+                dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.cutout?.boundingRects?.let(rects::addAll)
+            }
+        }
+        val top = rects.filter { it.top < screenHeight / 4 }.map { ScreenBox(it.left, it.top, it.right, it.bottom) }
+        return status to top
     }
 
     fun hide() {

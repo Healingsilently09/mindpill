@@ -60,4 +60,11 @@ class IslandPlacementTest {
         assertEquals(92, IslandPlacement.top(w, 80, emptyList(), 600, 100, 12, ScreenBox(700, 900, 1000, 1000)))
         assertEquals(92, IslandPlacement.top(w, 80, emptyList(), 400, 100, 12, ScreenBox(980, 90, 1080, 190)))
     }
+
+    @Test fun `camera cutouts get extra padding`() {
+        val hole = ScreenBox(500, 20, 580, 120)
+        assertEquals(120 + 8 + 12, IslandPlacement.top(w, 80, listOf(hole), 600, 100, 12, null, cutoutPadding = 8))
+        // No cutout: padding doesn't apply.
+        assertEquals(92, IslandPlacement.top(w, 80, emptyList(), 600, 100, 12, null, cutoutPadding = 8))
+    }
 }

@@ -40,14 +40,20 @@
 
 The **Brain Mascot** changes mood with the share of a daily limit you've used, following whichever feed is closer to its own limit: Happy (under 50%), Focused (50–79%), Worried (80–99%), Dizzy (100% and over). Streaks and challenges use both limits combined as the daily goal.
 
-**Counting is rewatch-proof.** Each feed keeps its own memory of how far behind the newest reel you are, so scrolling back to rewatch (5 → 6 → 5 → 6) never adds to the count, and the pagers' recycled positions can't freeze it. Where the reel's creator and caption can be read, they confirm new vs. already-seen reels. Memory survives comment and share sheets and resets when you leave the app.
+**Counting is rewatch-proof.** Only reels and shorts you newly watch count:
+
+- Each feed tracks your position in both directions, so scrolling back to rewatch (5 → 6 → 5 → 6) never adds to the count. Going back never lowers it either, so a limit can't be scrolled away.
+- The pagers' recycled positions can't freeze the count. Where the reel's creator and caption can be read, they confirm new vs. already-seen reels (kept only as one-way hashes).
+- **Ads** ("Sponsored", "Ad", advertiser buttons) keep their place in the feed but never count. Creator posts marked "Paid partnership" are still reels and do count.
+- Only the full-screen Reels/Shorts pager counts. Comment sheets, share rows, profile grids and home feeds don't, and notifications are never read.
+- Memory survives comment and share sheets and a restart of MindPill's service (it's saved to app storage), and resets when you leave Instagram or YouTube.
 
 **Dynamic Island** (Settings → Dynamic Island) shows running habit timers and Calm audio as a live activity, in exactly one place:
 
 | Mode | What you get |
 | --- | --- |
-| **Native** (default on Android 16+) | The phone's own surfaces: Android 16 Live Updates for timers, a media session with Play/Pause/Stop for Calm, picked up by OEM islands such as Samsung's Now Bar, Xiaomi's HyperIsland and OPPO/OnePlus Fluid Cloud |
-| **Overlay** (default before Android 16) | MindPill's own capsule at the top centre, placed below the status bar and any camera cutout and clear of the Brain Pill; tap to expand Play/Pause/Stop. Notifications stay plain so no second island appears |
+| **System** (default on Android 16+) | The phone's own surfaces: Android 16 Live Updates for timers, a media session with Play/Pause/Stop (MediaStyle) for Calm, picked up by OEM islands such as Samsung's Now Bar, Xiaomi's HyperIsland, OPPO/OnePlus/Realme Fluid Cloud and vivo's Origin Island |
+| **Overlay** (default before Android 16) | MindPill's own capsule at the top centre, placed below the status bar and any camera cutout (with extra padding, and the cutout read from several sources because OEMs report it differently) and clear of the Brain Pill; tap to expand Play/Pause/Stop. Notifications stay plain so the phone's own island never shows the same thing twice |
 | **Off** | Plain notifications only |
 
 ### Services
@@ -57,6 +63,8 @@ The **Brain Mascot** changes mood with the share of a daily limit you've used, f
 - **`DynamicIsland`** drives the Overlay-mode capsule from live timer and Calm state (no polling; a 1-second tick only while a countdown is visible), and tells the timer and Calm notifications which island mode is active.
 - **`TimerService`** / **`CalmAudioService`** are foreground services that exist only while a timer runs or Calm audio plays. Calm streams bundled OGG loops through the platform decoder.
 - **`MindPillWidgetProvider`** is a 2×2 home-screen widget showing both feeds' counts and limits, what's left today, and the streak. The card colour and mascot follow the current mood.
+
+**Across restarts** MindPill keeps your counts, limits and settings (Room, DataStore), your running and paused habit timers (their end times keep counting while the app is closed), the last Focus & Calm mix and volumes, and the recent swipe memory.
 
 ## Permissions
 

@@ -16,6 +16,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.mindpill.app.R
 import com.mindpill.app.domain.clock.HabitTimer
+import com.mindpill.app.domain.clock.TimerCodec
 import com.mindpill.app.domain.clock.TimerBoard
 import com.mindpill.app.domain.clock.TimerStatus
 import com.mindpill.app.util.LiveUpdates
@@ -41,8 +42,30 @@ object TimerEngine {
     private val _timers = MutableStateFlow<List<HabitTimer>>(emptyList())
     val timers: StateFlow<List<HabitTimer>> = _timers.asStateFlow()
     private var nextId = 1L
+    private var store: java.io.File? = null
 
     private fun now() = System.currentTimeMillis()
+
+    /**
+     * Loads the timers saved before the app was closed or killed, then re-arms the next wake-up.
+     * Called from Application.onCreate (a tiny file), before any alarm broadcast is handled, so a
+     * timer that finishes while MindPill is gone still completes and chimes.
+     */
+    fun restore(context: Context) {
+        val app = context.applicationContext
+        val file = java.io.File(app.noBackupFilesDir, "timers.txt").also { store = it }
+        val saved = runCatching { if (file.exists()) TimerCodec.decode(file.readText()) else emptyList() }.getOrDefault(emptyList())
+        if (saved.isEmpty()) return
+        _timers.value = saved
+        nextId = saved.maxOf { it.id } + 1
+        sync(app)
+    }
+
+    private fun persist() {
+        val file = store ?: return
+        val text = TimerCodec.encode(_timers.value)
+        runCatching { if (text.isEmpty()) file.delete() else file.writeText(text) }
+    }
 
     fun start(context: Context, label: String, emoji: String, durationMs: Long) =
         update(context) { it + HabitTimer(nextId++, label, emoji, durationMs).start(now()) }
@@ -73,6 +96,7 @@ object TimerEngine {
     }
 
     private fun sync(context: Context) {
+        persist()
         val app = context.applicationContext
         val am = app.getSystemService(AlarmManager::class.java)
         val due = dueIntent(app)

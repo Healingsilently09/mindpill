@@ -73,8 +73,10 @@ object IslandPlacement {
         islandHeight: Int,
         gap: Int,
         pill: ScreenBox?,
+        cutoutPadding: Int = 0,
     ): Int {
-        val cutoutBottom = topCutouts.maxOfOrNull { it.bottom } ?: 0
+        // Extra breathing room under a camera cutout: some phones draw a ring or glow around it.
+        val cutoutBottom = topCutouts.maxOfOrNull { it.bottom + cutoutPadding } ?: 0
         var y = maxOf(statusBarBottom, cutoutBottom) + gap
         val left = (screenWidth - islandWidth) / 2
         val right = left + islandWidth

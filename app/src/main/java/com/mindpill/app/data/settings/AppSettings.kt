@@ -22,15 +22,16 @@ enum class ThemeMode(val label: String) {
 
 /**
  * Where live activities (habit timers, Calm audio) appear, so exactly one island shows:
- *  - NATIVE: the phone's own surfaces only: Android 16 Live Updates for timers, a media session
- *    (system media controls) for Calm, which OEM islands such as Samsung's Now Bar, Xiaomi's
- *    HyperIsland or OPPO/OnePlus Fluid Cloud pick up. No MindPill overlay.
+ *  - NATIVE ("System"): the phone's own surfaces only: Android 16 Live Updates for timers, a
+ *    media session (system media controls) for Calm, which OEM islands such as Samsung's Now Bar,
+ *    Xiaomi's HyperIsland, OPPO/OnePlus/Realme Fluid Cloud or vivo's Origin Island pick up.
+ *    No MindPill overlay.
  *  - OVERLAY: MindPill's own top-centre capsule; plain ongoing notifications, so an OEM island
  *    doesn't show the same thing twice.
  *  - OFF: neither; plain notifications only.
  */
 enum class IslandMode(val label: String) {
-    NATIVE("Native"),
+    NATIVE("System"),
     OVERLAY("Overlay"),
     OFF("Off"),
     ;

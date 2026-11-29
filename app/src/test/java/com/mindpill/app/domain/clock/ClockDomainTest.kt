@@ -282,3 +282,13 @@ class WorldClockTest {
         assertTrue(WorldClock.search("", tiny).all { it.zoneId == "Asia/Tokyo" })
     }
 }
+
+class TimerCodecTest {
+    @org.junit.Test fun `timers round-trip through the saved form`() {
+        val running = HabitTimer(3, "Study, then rest", "📚", 25 * 60_000L).start(1_000L)
+        val paused = HabitTimer(7, "Tea 🍵", "🫖", 4 * 60_000L).start(0L).pause(60_000L)
+        val back = TimerCodec.decode(TimerCodec.encode(listOf(running, paused)))
+        org.junit.Assert.assertEquals(listOf(running, paused), back)
+        org.junit.Assert.assertEquals(emptyList<HabitTimer>(), TimerCodec.decode("not,a,timer\n\n"))
+    }
+}

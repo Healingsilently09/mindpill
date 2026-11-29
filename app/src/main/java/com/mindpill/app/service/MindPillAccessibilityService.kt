@@ -23,6 +23,7 @@ import com.mindpill.app.domain.IdleTickerGate
 import com.mindpill.app.domain.LongVideoDetector
 import com.mindpill.app.domain.LongVideoPolicy
 import com.mindpill.app.domain.Platform
+import com.mindpill.app.domain.ReelCardClassifier
 import com.mindpill.app.domain.ReelFingerprint
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.ShieldMatcher
@@ -138,6 +139,12 @@ class MindPillAccessibilityService : AccessibilityService() {
             }
         }
         scope.launch { container.schedules.schedules.collect { schedules = it } }
+        // Pick up the swipe memory from before a restart (process death, reboot, service toggled):
+        // reels seen moments ago still don't count again.
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { runCatching { memoryFile.takeIf { it.exists() }?.readText() }.getOrNull() }
+            if (saved != null) swipeCounter.restore(saved, System.currentTimeMillis())
+        }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -176,6 +183,7 @@ class MindPillAccessibilityService : AccessibilityService() {
             if (pkg !in SYSTEM_SHEETS) {
                 foregroundSocial?.let(swipeCounter::onAppExit)
                 foregroundSocial = null
+                saveSwipeMemorySoon()
             }
         }
         if (settings.shieldEnabled) maybeScanShield(event, pkg, type)
@@ -189,8 +197,12 @@ class MindPillAccessibilityService : AccessibilityService() {
                 val source = event.source
                 val viewId = source?.viewIdResourceName
                 val className = event.className?.toString().orEmpty()
+                // A known Reels/Shorts pager id, or (ids change between app versions) a pager-like
+                // list that fills the screen. Comment sheets, share rows, profile grids and home
+                // feeds are smaller lists and never count.
                 val fromPager = SurfaceIds.isReelPager(platform, viewId) ||
-                    (surface == platform && (className.contains("ViewPager") || className.contains("RecyclerView")))
+                    (surface == platform && (className.contains("ViewPager") || className.contains("RecyclerView")) &&
+                        source != null && fillsScreen(source))
                 if (!fromPager) {
                     source?.recycleCompat()
                     requestSurfaceCheck(platform)
@@ -209,12 +221,17 @@ class MindPillAccessibilityService : AccessibilityService() {
                 }
                 // Settled on a reel: read who/what it is right now, while the node still describes
                 // this card (read later, a recycled view can already show the next one), then count.
-                val fingerprint = try {
-                    ReelFingerprint.of(visibleCardTexts(source))
+                val card = try {
+                    visibleCardTexts(source)
                 } finally {
                     source.recycleCompat()
                 }
-                if (swipeCounter.onScroll(platform, from, to, now, fingerprint)) onReelCounted(platform, now)
+                // Ads keep their place in the feed (so the steps around them stay right) but never count.
+                val ad = ReelCardClassifier.isAd(card.all)
+                if (swipeCounter.onScroll(platform, from, to, now, ReelFingerprint.of(card.content), countable = !ad)) {
+                    onReelCounted(platform, now)
+                }
+                saveSwipeMemorySoon()
             }
             // Content changes are noisy; they only schedule one throttled surface check.
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -246,6 +263,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         // Keep the feed's memory: a comment sheet or a quick app switch must not let reels you
         // already saw count again when you come back.
         surface?.let { swipeCounter.onSurfaceLeft(it, System.currentTimeMillis()) }
+        saveSwipeMemorySoon()
         surface = platform
         watchTracker.update(platform, System.currentTimeMillis())?.let(::saveWatch)
         LiveState.activeSurface.value = platform
@@ -260,7 +278,16 @@ class MindPillAccessibilityService : AccessibilityService() {
      * Texts of the reel card currently on screen (creator, caption, audio), from the pager's most
      * visible child. Bounded (a few dozen nodes, once per settled swipe); every node is recycled.
      */
-    private fun visibleCardTexts(pager: AccessibilityNodeInfo): List<String> {
+    private class CardTexts(val content: List<String>, val all: List<String>)
+
+    private fun fillsScreen(node: AccessibilityNodeInfo): Boolean {
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        val dm = resources.displayMetrics
+        return ReelCardClassifier.isFullScreenPager(bounds.width(), bounds.height(), dm.widthPixels, dm.heightPixels)
+    }
+
+    private fun visibleCardTexts(pager: AccessibilityNodeInfo): CardTexts {
         val bounds = Rect()
         var card: AccessibilityNodeInfo? = null
         var bestArea = 0
@@ -276,8 +303,9 @@ class MindPillAccessibilityService : AccessibilityService() {
                 child.recycleCompat()
             }
         }
-        val root = card ?: return emptyList()
+        val root = card ?: return CardTexts(emptyList(), emptyList())
         val out = ArrayList<String>(8)
+        val all = ArrayList<String>(12)
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
@@ -287,9 +315,10 @@ class MindPillAccessibilityService : AccessibilityService() {
                 visited++
                 try {
                     val cls = node.className?.toString().orEmpty()
-                    if (!cls.contains("Button")) {
-                        val text = (node.text ?: node.contentDescription)?.toString()
-                        if (text != null && text.lowercase() !in GENERIC_LABELS) out.add(text)
+                    val text = (node.text ?: node.contentDescription)?.toString()
+                    if (text != null) {
+                        all.add(text) // everything, buttons included, for spotting ads
+                        if (!cls.contains("Button") && text.lowercase() !in GENERIC_LABELS) out.add(text)
                     }
                     for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
                 } finally {
@@ -299,7 +328,29 @@ class MindPillAccessibilityService : AccessibilityService() {
         } finally {
             while (queue.isNotEmpty()) queue.poll()?.recycleCompat()
         }
-        return out
+        return CardTexts(out, all)
+    }
+
+    // ---- Swipe memory across restarts --------------------------------------------------------
+
+    private var saveJob: Job? = null
+    private val memoryFile by lazy { java.io.File(noBackupFilesDir, "swipe_memory.txt") }
+
+    /** Saves the swipe memory a moment after activity settles (one small write, off the main thread). */
+    private fun saveSwipeMemorySoon() {
+        if (!swipeCounter.dirty) return
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            delay(SAVE_DELAY_MS)
+            val text = swipeCounter.snapshot(System.currentTimeMillis())
+            withContext(Dispatchers.IO) { runCatching { memoryFile.writeText(text) } }
+        }
+    }
+
+    private fun saveSwipeMemoryNow() {
+        saveJob?.cancel()
+        val text = swipeCounter.snapshot(System.currentTimeMillis())
+        runCatching { memoryFile.writeText(text) }
     }
 
     // ---- YouTube long-form videos ----------------------------------------------------------
@@ -537,6 +588,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         if (shutDown) return
         shutDown = true
         if (::container.isInitialized) {
+            saveSwipeMemoryNow()
             val now = System.currentTimeMillis()
             listOfNotNull(watchTracker.update(null, now), longTracker.update(null, now)).forEach { seg ->
                 CoroutineScope(Dispatchers.IO).launch { container.usage.recordWatch(seg) }
@@ -560,6 +612,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val BLOCK_QUIET_MS = 2_500L
         const val MAX_NODES = 400
         const val MAX_CARD_NODES = 40
+        const val SAVE_DELAY_MS = 1_500L
         /** Windows that open over an app without leaving it. */
         val SYSTEM_SHEETS = setOf(
             "android", "com.android.intentresolver", "com.android.permissioncontroller",

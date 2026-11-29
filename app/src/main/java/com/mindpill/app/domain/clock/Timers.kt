@@ -65,6 +65,38 @@ object TimerBoard {
     }
 }
 
+/**
+ * Plain-text form of the timer list, so timers survive the app being closed or killed (a running
+ * timer is just its end time, so it keeps counting correctly while the app is gone).
+ */
+object TimerCodec {
+    private val b64e = java.util.Base64.getUrlEncoder().withoutPadding()
+    private val b64d = java.util.Base64.getUrlDecoder()
+
+    fun encode(timers: List<HabitTimer>): String = timers.joinToString("\n") { t ->
+        listOf(
+            t.id.toString(), b64e.encodeToString(t.label.toByteArray()), b64e.encodeToString(t.emoji.toByteArray()),
+            t.durationMs.toString(), t.status.name, t.remainingMs.toString(), t.endsAt.toString(),
+        ).joinToString(",")
+    }
+
+    /** Bad lines are skipped. */
+    fun decode(text: String): List<HabitTimer> = text.lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
+        runCatching {
+            val f = line.split(",")
+            HabitTimer(
+                id = f[0].toLong(),
+                label = String(b64d.decode(f[1])),
+                emoji = String(b64d.decode(f[2])),
+                durationMs = f[3].toLong(),
+                status = TimerStatus.valueOf(f[4]),
+                remainingMs = f[5].toLong(),
+                endsAt = f[6].toLong(),
+            )
+        }.getOrNull()
+    }.toList()
+}
+
 data class TimerPreset(val id: String, val label: String, val emoji: String, val minutes: Int) {
     val durationMs: Long get() = minutes * 60_000L
 }

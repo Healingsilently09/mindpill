@@ -206,8 +206,8 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     when (s.islandMode) {
-                        IslandMode.NATIVE -> "Your phone's own live activity: Live Updates on Android 16, media controls and OEM islands (Now Bar, HyperIsland, Fluid Cloud)."
-                        IslandMode.OVERLAY -> if (overlayOk) "MindPill's capsule at the top, clear of the camera and the Brain Pill. Tap to expand."
+                        IslandMode.NATIVE -> "Your phone's own live activity: Live Updates on Android 16 and media controls, shown by Samsung Now Bar, Xiaomi HyperIsland, OPPO/OnePlus/Realme Fluid Cloud or vivo Origin Island."
+                        IslandMode.OVERLAY -> if (overlayOk) "MindPill's capsule at the top, below the camera cutout and clear of the Brain Pill. Notifications stay plain so your phone's island doesn't show it twice. Tap to expand."
                             else "MindPill's capsule at the top. Needs the overlay permission."
                         IslandMode.OFF -> "No island: timers and Calm show as normal notifications."
                     },

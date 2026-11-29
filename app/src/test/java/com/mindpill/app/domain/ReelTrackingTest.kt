@@ -230,4 +230,61 @@ class ReelTrackingTest {
         assertFalse(c.onScroll(ig, 5, 5, 2_000)) // reopened: the reel on screen is the new baseline
         assertTrue(c.onScroll(ig, 6, 6, 3_000))
     }
+
+    @Test fun `ads hold a place in the feed but never count`() {
+        val c = SwipeCounter()
+        val ig = Platform.INSTAGRAM
+        c.onScroll(ig, 0, 0, 0)
+        assertTrue(c.onScroll(ig, 1, 1, 1_000))
+        assertFalse(c.onScroll(ig, 2, 2, 2_000, countable = false))  // sponsored reel
+        assertTrue(c.onScroll(ig, 3, 3, 3_000))                      // the next real reel counts
+        assertFalse(c.onScroll(ig, 2, 2, 4_000, countable = false))  // back over the ad
+        assertFalse(c.onScroll(ig, 3, 3, 5_000))                     // and forward: a rewatch
+        assertTrue(c.onScroll(ig, 4, 4, 6_000))
+    }
+
+    @Test fun `ads are recognised by their label, sponsored creator content is not an ad`() {
+        assertTrue(ReelCardClassifier.isAd(listOf("@brand", "Sponsored", "Shop now")))
+        assertTrue(ReelCardClassifier.isAd(listOf("Ad · 0:15", "Visit advertiser")))
+        assertTrue(ReelCardClassifier.isAd(listOf(" AD ")))
+        assertFalse(ReelCardClassifier.isAd(listOf("@creator", "Paid partnership with brand", "Adventure time")))
+        assertFalse(ReelCardClassifier.isAd(listOf("Paid promotion", "@creator")))
+    }
+
+    @Test fun `only a list that fills the screen is treated as the reels pager`() {
+        assertTrue(ReelCardClassifier.isFullScreenPager(1080, 2200, 1080, 2340))
+        assertFalse(ReelCardClassifier.isFullScreenPager(1080, 1300, 1080, 2340)) // comment sheet
+        assertFalse(ReelCardClassifier.isFullScreenPager(1080, 260, 1080, 2340))  // share row
+        assertFalse(ReelCardClassifier.isFullScreenPager(0, 0, 0, 0))
+    }
+
+    @Test fun `swipe memory survives a restart and holds no caption text`() {
+        val before = SwipeCounter()
+        val ig = Platform.INSTAGRAM
+        before.onScroll(ig, 0, 0, 0, "@alice dance")
+        assertTrue(before.onScroll(ig, 1, 1, 1_000, "@bob cooking"))
+        assertTrue(before.onScroll(ig, 2, 2, 2_000, "@carol cats"))
+        assertTrue(before.dirty)
+        val saved = before.snapshot(3_000)
+        assertFalse(before.dirty)
+        assertFalse("captions must not be stored", saved.contains("bob") || saved.contains("cooking"))
+
+        val after = SwipeCounter()
+        after.restore(saved, 60_000)
+        assertFalse(after.onScroll(ig, 1, 1, 61_000, "@bob cooking")) // still a rewatch after restart
+        assertFalse(after.onScroll(ig, 2, 2, 62_000, "@carol cats"))
+        assertTrue(after.onScroll(ig, 3, 3, 63_000, "@dave surf"))
+    }
+
+    @Test fun `stale or broken saved memory is ignored`() {
+        val before = SwipeCounter(sessionGapMs = 60_000)
+        before.onScroll(Platform.YOUTUBE, 0, 0, 0)
+        before.onScroll(Platform.YOUTUBE, 1, 1, 1_000)
+        val saved = before.snapshot(2_000)
+        val later = SwipeCounter(sessionGapMs = 60_000)
+        later.restore(saved, 2_000 + 10 * 60_000L)
+        assertFalse(later.onScroll(Platform.YOUTUBE, 1, 1, 700_000)) // fresh baseline, nothing carried over
+        assertTrue(later.onScroll(Platform.YOUTUBE, 2, 2, 701_000))
+        SwipeCounter().restore("garbage\nINSTAGRAM\u0002x", 0) // must not throw
+    }
 }

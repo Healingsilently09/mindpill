@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -86,39 +87,79 @@ object CalmAudio {
             SoundLayer.TONE -> s.copy(tone = if (s.tone == sound) null else sound)
             SoundLayer.NATURE -> s.copy(nature = if (s.nature == sound) null else sound)
         }
-        _state.value = next.copy(playing = next.hasSound, paused = false, sleepEndsAt = if (next.hasSound) next.sleepEndsAt else null)
+        set(next.copy(playing = next.hasSound, paused = false, sleepEndsAt = if (next.hasSound) next.sleepEndsAt else null))
         if (next.hasSound) startService(context)
     }
 
     fun clear(layer: SoundLayer) {
         val s = _state.value
         val next = if (layer == SoundLayer.TONE) s.copy(tone = null) else s.copy(nature = null)
-        _state.value = next.copy(playing = next.playing && next.hasSound, paused = next.paused && next.hasSound)
+        set(next.copy(playing = next.playing && next.hasSound, paused = next.paused && next.hasSound))
     }
 
     fun setVolume(layer: SoundLayer, volume: Float) {
         val v = volume.coerceIn(0f, 1f)
-        _state.value = if (layer == SoundLayer.TONE) _state.value.copy(toneVolume = v) else _state.value.copy(natureVolume = v)
+        set(if (layer == SoundLayer.TONE) _state.value.copy(toneVolume = v) else _state.value.copy(natureVolume = v))
     }
 
     fun play(context: Context) {
         if (!_state.value.hasSound) return
-        _state.value = _state.value.copy(playing = true, paused = false)
+        set(_state.value.copy(playing = true, paused = false))
         startService(context)
     }
 
     fun pause() {
         if (!_state.value.playing) return
-        _state.value = _state.value.copy(playing = false, paused = true)
+        set(_state.value.copy(playing = false, paused = true))
     }
 
     fun stop() {
-        _state.value = _state.value.copy(playing = false, paused = false, sleepEndsAt = null)
+        set(_state.value.copy(playing = false, paused = false, sleepEndsAt = null))
     }
 
     fun setSleepTimer(minutes: Int?) {
-        _state.value = _state.value.copy(sleepEndsAt = SleepTimer.endsAt(System.currentTimeMillis(), minutes))
+        set(_state.value.copy(sleepEndsAt = SleepTimer.endsAt(System.currentTimeMillis(), minutes)))
     }
+
+    private var prefs: SharedPreferences? = null
+
+    /** Every change goes through here; the chosen mix and volumes are saved (playback isn't resumed). */
+    private fun set(next: CalmState) {
+        val before = _state.value
+        _state.value = next
+        // Volumes ride along with the next sound or play/pause change (a slider drag is many updates).
+        if (next.tone != before.tone || next.nature != before.nature || next.playing != before.playing) {
+            prefs?.edit()
+                ?.putString(KEY_TONE, next.tone?.name)
+                ?.putString(KEY_NATURE, next.nature?.name)
+                ?.putFloat(KEY_TONE_VOLUME, next.toneVolume)
+                ?.putFloat(KEY_NATURE_VOLUME, next.natureVolume)
+                ?.apply()
+        }
+    }
+
+    /**
+     * Brings back the last mix (sounds and volumes) after the app was closed or killed; it waits
+     * silently until you press Play. Called once from Application.onCreate.
+     */
+    fun restore(context: Context) {
+        val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).also { prefs = it }
+        fun sound(key: String, layer: SoundLayer) =
+            p.getString(key, null)?.let { runCatching { Soundscape.valueOf(it) }.getOrNull() }?.takeIf { it.layer == layer }
+        val d = CalmState()
+        _state.value = d.copy(
+            tone = sound(KEY_TONE, SoundLayer.TONE),
+            nature = sound(KEY_NATURE, SoundLayer.NATURE),
+            toneVolume = p.getFloat(KEY_TONE_VOLUME, d.toneVolume).coerceIn(0f, 1f),
+            natureVolume = p.getFloat(KEY_NATURE_VOLUME, d.natureVolume).coerceIn(0f, 1f),
+        )
+    }
+
+    private const val PREFS = "calm_mix"
+    private const val KEY_TONE = "tone"
+    private const val KEY_NATURE = "nature"
+    private const val KEY_TONE_VOLUME = "tone_volume"
+    private const val KEY_NATURE_VOLUME = "nature_volume"
 
     internal fun setLoading(on: Boolean) {
         _loading.value = on
