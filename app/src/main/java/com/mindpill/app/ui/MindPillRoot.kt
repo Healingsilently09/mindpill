@@ -85,9 +85,9 @@ import com.mindpill.app.ui.components.LocalBottomChrome
 import com.mindpill.app.ui.components.LocalGlassBlur
 import com.mindpill.app.ui.components.BackdropHaze
 import com.mindpill.app.ui.components.LocalBackdropHaze
-import com.mindpill.app.ui.components.FlingTracker
+import com.mindpill.app.ui.components.MotionTracker
 import com.mindpill.app.ui.components.LocalBlurGate
-import com.mindpill.app.ui.components.LocalFlingTracker
+import com.mindpill.app.ui.components.LocalMotionTracker
 import com.mindpill.app.ui.components.rememberBlurGate
 import com.mindpill.app.ui.components.LocalScreenHaze
 import com.mindpill.app.ui.components.LocalGlassLevel
@@ -237,11 +237,12 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
     // 0 = tabs on screen, 1 = tabs slid fully off to the left under a pushed page.
     val covered by transition.animateFloat({ MindMotion.screen(0.001f) }, label = "covered") { if (it.isEmpty()) 0f else 1f }
 
-    // Live blur pauses while a page slides in or out, or any list flings: those frames are pure
+    // Live blur pauses while a page slides in or out, anything scrolls or is dragged, or the
+    // mascot moves: those frames are pure
     // GPU translation. The gate is read in the draw phase, so pausing never recomposes anything.
-    val flings = remember { FlingTracker() }
-    val blurGate = rememberBlurGate { transition.isRunning || flings.flinging }
-    CompositionLocalProvider(LocalBlurGate provides blurGate, LocalFlingTracker provides flings) {
+    val motion = remember { MotionTracker() }
+    val blurGate = rememberBlurGate { transition.isRunning || motion.moving }
+    CompositionLocalProvider(LocalBlurGate provides blurGate, LocalMotionTracker provides motion) {
     Box(Modifier.fillMaxSize()) {
         if (tabsReady) {
             MainTabs(

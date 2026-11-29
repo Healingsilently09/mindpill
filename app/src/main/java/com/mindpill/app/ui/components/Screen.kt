@@ -43,7 +43,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -109,7 +108,7 @@ fun MindScreen(
         if (visible) backdrop.state = haze
         onDispose { if (backdrop.state === haze) backdrop.state = null }
     }
-    TrackFling(state)
+    TrackScroll(state)
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
         LazyColumn(
             state = state,
@@ -135,25 +134,24 @@ fun MindScreen(
 }
 
 /**
- * Tells the [FlingTracker] while this list flings: moving with no finger on it. Dragging keeps
- * the blur (slow, and you're looking at it); only the fast, hands-off part pauses it. Collected
- * in a coroutine, so starting or stopping a fling never recomposes the screen.
+ * Tells the [MotionTracker] while this list scrolls: dragged by a finger or flinging. Blur is
+ * paused for the whole gesture, so no frame of a scroll pays for a re-blur. Collected in a
+ * coroutine, so starting or stopping a scroll never recomposes the screen.
  */
 @Composable
-private fun TrackFling(state: LazyListState) {
-    val tracker = LocalFlingTracker.current
-    val dragged = state.interactionSource.collectIsDraggedAsState()
+private fun TrackScroll(state: LazyListState) {
+    val tracker = LocalMotionTracker.current
     LaunchedEffect(state, tracker) {
         var on = false
         try {
-            snapshotFlow { state.isScrollInProgress && !dragged.value }.collect { flinging ->
-                if (flinging != on) {
-                    on = flinging
-                    if (flinging) tracker.started() else tracker.stopped()
+            snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
+                if (scrolling != on) {
+                    on = scrolling
+                    if (scrolling) tracker.scrollStarted() else tracker.scrollStopped()
                 }
             }
         } finally {
-            if (on) tracker.stopped()
+            if (on) tracker.scrollStopped()
         }
     }
 }

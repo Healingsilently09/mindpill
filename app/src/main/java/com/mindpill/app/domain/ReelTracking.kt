@@ -1,5 +1,11 @@
 package com.mindpill.app.domain
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
+
 /**
  * Turns noisy accessibility scroll events from a Reels/Shorts pager into one count per *new* reel.
  *
@@ -313,17 +319,129 @@ class WatchTimeTracker(
  * Decides whether a settled card counts as a video reel. Photo posts mixed into a feed have no
  * player surface, so they are skipped. But player surfaces aren't always visible to accessibility
  * (it differs between app versions), so a missing player only means "not a video" once this app
- * has recently shown players on most of its cards; otherwise every card counts as before. That way
- * an app update that hides the player can never freeze the count.
+ * has recently shown players on most of its cards; otherwise every card counts.
+ *
+ * A reel's player is often attached a few hundred milliseconds *after* the swipe settles. Judging
+ * on that first look alone made a run of 2-3 real reels look like photos (the count froze), and
+ * those misses then dragged the history below [minShare] so counting resumed (the count "jumped"
+ * on, without the missed reels). So a card with no player yet gets [Verdict.RECHECK] and is looked
+ * at again; only the final answer is recorded, and a card you swipe past before it could be
+ * checked again counts ([superseded]) rather than ever freezing the count.
  */
 class VideoGate(private val window: Int = 12, private val minShare: Float = 0.5f, private val minSamples: Int = 4) {
+    enum class Verdict { VIDEO, NOT_VIDEO, RECHECK }
+
     private val recent = HashMap<Platform, ArrayDeque<Boolean>>()
 
-    fun isVideo(platform: Platform, hasVideoSurface: Boolean): Boolean {
+    /** Whether a missing player can be trusted to mean "photo" on [platform] right now. */
+    fun trusted(platform: Platform): Boolean {
+        val history = recent[platform] ?: return false
+        return history.size >= minSamples && history.count { it } >= history.size * minShare
+    }
+
+    /** The first look at a settled card. */
+    fun firstLook(platform: Platform, hasVideoSurface: Boolean): Verdict = when {
+        hasVideoSurface -> record(platform, true).let { Verdict.VIDEO }
+        // Players aren't reliably visible in this app: count, as before, and remember it.
+        !trusted(platform) -> record(platform, false).let { Verdict.VIDEO }
+        else -> Verdict.RECHECK
+    }
+
+    /** A later look at the same card; [last] = no more looks after this one. */
+    fun recheck(platform: Platform, hasVideoSurface: Boolean, last: Boolean): Verdict = when {
+        hasVideoSurface -> record(platform, true).let { Verdict.VIDEO }
+        last -> record(platform, false).let { Verdict.NOT_VIDEO }
+        else -> Verdict.RECHECK
+    }
+
+    /** You moved on before the card could be looked at again: it counts, and teaches nothing. */
+    fun superseded(@Suppress("UNUSED_PARAMETER") platform: Platform): Verdict = Verdict.VIDEO
+
+    private fun record(platform: Platform, hasVideo: Boolean) {
         val history = recent.getOrPut(platform) { ArrayDeque() }
-        val trusted = history.size >= minSamples && history.count { it } >= history.size * minShare
-        history.addLast(hasVideoSurface)
+        history.addLast(hasVideo)
         while (history.size > window) history.removeFirst()
-        return hasVideoSurface || !trusted
+    }
+}
+
+/**
+ * Caps how many accessibility nodes MindPill fetches per display frame. Every getChild() /
+ * getChildCount() is a round trip served by the *watched app's* UI thread (Instagram, YouTube),
+ * so a burst of a hundred fetches right as a swipe settles stole frames from their own scrolling.
+ * With at most [perFrame] fetches per [frameMs] window, a card is read over a few frames instead.
+ */
+class FrameBudget(
+    private val perFrame: Int = 35,
+    private val frameMs: Long = 16L,
+    private val clock: () -> Long,
+) {
+    private var windowStart = Long.MIN_VALUE
+    private var used = 0
+
+    /** Suspends until a fetch fits in the current frame's budget, then takes it. */
+    suspend fun await() {
+        while (true) {
+            val wait = take()
+            if (wait == 0L) return
+            kotlinx.coroutines.delay(wait)
+        }
+    }
+
+    /** Takes one fetch from this frame's budget; 0 if allowed now, else the ms to wait for the next frame. */
+    fun take(): Long {
+        val now = clock()
+        if (windowStart == Long.MIN_VALUE || now - windowStart >= frameMs) {
+            windowStart = now
+            used = 0
+        }
+        if (used < perFrame) {
+            used++
+            return 0L
+        }
+        return (windowStart + frameMs - now).coerceAtLeast(1L)
+    }
+}
+
+/**
+ * Today's per-platform counts as the floating pill shows them: raised the instant a reel counts,
+ * then kept in step with the database (whose batched, encrypted writes land a moment later).
+ * The shown value is the larger of the two and never goes down within a day, so the pill neither
+ * waits on SQLCipher nor flickers or skips numbers as writes and re-queries interleave.
+ */
+class LiveCounts {
+    private data class Key(val epochDay: Long, val platform: Platform)
+
+    private val live = MutableStateFlow<Map<Key, Int>>(emptyMap())
+    private val fromDb = HashMap<Key, Int>()
+
+    /** A reel on [platform] just counted (day [epochDay]). Returns the new live count. */
+    @Synchronized
+    fun counted(epochDay: Long, platform: Platform): Int {
+        val k = Key(epochDay, platform)
+        val next = maxOf(live.value[k] ?: 0, fromDb[k] ?: 0) + 1
+        live.value = live.value + (k to next)
+        return next
+    }
+
+    /** The database's count for that day (a query or a Room emission). */
+    @Synchronized
+    fun sawDb(epochDay: Long, platform: Platform, count: Int) {
+        val k = Key(epochDay, platform)
+        fromDb[k] = maxOf(fromDb[k] ?: 0, count)
+        if ((live.value[k] ?: 0) < count) live.value = live.value + (k to count)
+    }
+
+    /** The count to show / enforce: never below the database's, never below what already counted. */
+    @Synchronized
+    fun current(epochDay: Long, platform: Platform): Int {
+        val k = Key(epochDay, platform)
+        return maxOf(live.value[k] ?: 0, fromDb[k] ?: 0)
+    }
+
+    /** [db] (Room's live count) merged with the instant counts, as one distinct, monotonic flow. */
+    fun observe(epochDay: Long, platform: Platform, db: Flow<Int>): Flow<Int> {
+        val k = Key(epochDay, platform)
+        return combine(db.onEach { sawDb(epochDay, platform, it) }, live) { d, l -> maxOf(d, l[k] ?: 0) }
+            .distinctUntilChanged()
     }
 }

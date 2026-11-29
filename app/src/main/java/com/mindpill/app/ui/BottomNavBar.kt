@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mindpill.app.ui.components.fluidPress
+import com.mindpill.app.ui.components.LocalMotionTracker
 import com.mindpill.app.ui.components.glass
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.ui.theme.MindMotion
@@ -82,6 +83,9 @@ suspend fun PagerState.glideTo(page: Int) {
 @Composable
 fun BottomNavBar(items: List<NavTab>, pager: PagerState, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
+    // Scrubbing moves the pager by raw deltas (not a scroll the pager reports), so it tells the
+    // blur gate itself: live blur never runs under a finger drag.
+    val motion = LocalMotionTracker.current
     BoxWithConstraints(
         modifier
             .navigationBarsPadding()
@@ -90,13 +94,30 @@ fun BottomNavBar(items: List<NavTab>, pager: PagerState, onSelect: (Int) -> Unit
             .height(BottomNavBarHeight)
             .glass(RoundedCornerShape(BottomNavBarHeight / 2), strong = true, elevation = 10.dp, live = true)
             .padding(horizontal = BarPadding)
-            .pointerInput(pager, items.size) {
+            .pointerInput(pager, items.size, motion) {
+                var dragging = false
+                fun stopped() {
+                    if (dragging) {
+                        dragging = false
+                        motion.scrollStopped()
+                    }
+                }
                 detectHorizontalDragGestures(
+                    onDragStart = {
+                        if (!dragging) {
+                            dragging = true
+                            motion.scrollStarted()
+                        }
+                    },
                     onDragEnd = {
+                        stopped()
                         val target = (pager.currentPage + pager.currentPageOffsetFraction).roundToInt().coerceIn(0, items.lastIndex)
                         scope.launch { pager.animateScrollToPage(target, animationSpec = MindMotion.screen()) }
                     },
-                    onDragCancel = { scope.launch { pager.animateScrollToPage(pager.currentPage) } },
+                    onDragCancel = {
+                        stopped()
+                        scope.launch { pager.animateScrollToPage(pager.currentPage) }
+                    },
                 ) { change, dx ->
                     change.consume()
                     // One tab-width along the bar = one page of content.

@@ -39,6 +39,7 @@ import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.setValue
@@ -119,7 +120,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
  * triggers recomposition.
  *
  * It then goes idle: after [MASCOT_AWAKE_MS] on screen it eases to rest and stays still until its
- * page comes back on screen or its mood changes. It also rests while a list flings. A mascot that
+ * page comes back on screen or its mood changes. It also rests while anything scrolls, and while it moves live blur is paused. A mascot that
  * moves forever sits inside the live-blur source, so every frame would force the bars above it
  * to re-blur at the panel's full refresh rate even while nothing else on screen changes.
  */
@@ -134,8 +135,8 @@ fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.d
         delay(MASCOT_AWAKE_MS)
         awake = false
     }
-    val flinging = LocalFlingTracker.current.flinging
-    val motion = rememberIdleMotion(mood, active = animate && visible && awake && !flinging)
+    val tracker = LocalMotionTracker.current
+    val motion = rememberIdleMotion(mood, active = animate && visible && awake && !tracker.scrolling, tracker)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Spacer(
             Modifier.size(size).drawWithCache {
@@ -185,14 +186,27 @@ private class IdleMotion(val bob: Animatable<Float, AnimationVector1D>, val wobb
  * moods that sway run the wobble loop at all.
  */
 @Composable
-private fun rememberIdleMotion(mood: BrainMood, active: Boolean): IdleMotion {
+private fun rememberIdleMotion(mood: BrainMood, active: Boolean, tracker: MotionTracker): IdleMotion {
     val motion = remember { IdleMotion(Animatable(0.5f), Animatable(0f)) }
     LaunchedEffect(active, mood) {
-        if (!active) {
-            launch { motion.wobble.animateTo(0f, tween(400, easing = FastOutSlowInEasing)) }
-            motion.bob.animateTo(0.5f, tween(700, easing = FastOutSlowInEasing))
-            return@LaunchedEffect
+        // While it moves, live blur is paused (see MotionTracker); it resumes once it rests.
+        tracker.animationStarted()
+        try {
+            if (active) idleLoops(motion, mood) else settle(motion)
+        } finally {
+            tracker.animationStopped()
         }
+    }
+    return motion
+}
+
+private suspend fun settle(motion: IdleMotion) = coroutineScope {
+    if (motion.bob.value == 0.5f && motion.wobble.value == 0f) return@coroutineScope
+    launch { motion.wobble.animateTo(0f, tween(400, easing = FastOutSlowInEasing)) }
+    motion.bob.animateTo(0.5f, tween(700, easing = FastOutSlowInEasing))
+}
+
+private suspend fun idleLoops(motion: IdleMotion, mood: BrainMood): Unit = coroutineScope {
         if (mood == BrainMood.DIZZY || mood == BrainMood.WORRIED) {
             val half = if (mood == BrainMood.DIZZY) 420 else 1400
             launch {
@@ -208,8 +222,6 @@ private fun rememberIdleMotion(mood: BrainMood, active: Boolean): IdleMotion {
             motion.bob.animateTo(1f, tween(1800, easing = FastOutSlowInEasing))
             motion.bob.animateTo(0f, tween(1800, easing = FastOutSlowInEasing))
         }
-    }
-    return motion
 }
 
 /** Circular progress ring with a gradient arc that springs to new values. */

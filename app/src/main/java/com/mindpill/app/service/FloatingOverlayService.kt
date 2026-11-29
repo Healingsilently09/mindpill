@@ -82,11 +82,17 @@ class FloatingOverlayService : Service() {
                     if (surface == null) {
                         flowOf(null)
                     } else {
-                        // Only the platform on screen: IG count on Reels, YT count on Shorts.
-                        val count = dateChanges().flatMapLatest { container.usage.observeCount(it, surface) }
+                        // Only the platform on screen: IG count on Reels, YT count on Shorts. The live
+                        // count rises the instant a reel counts (the encrypted write lands a moment
+                        // later, batched) and never steps back, so the badge neither lags nor skips.
+                        val count = dateChanges().flatMapLatest { day ->
+                            LiveState.counts.observe(day.toEpochDay(), surface, container.usage.observeCount(day, surface))
+                        }
                         combine(container.settings.settings, count) { s, c -> Triple(surface, s, c) }
                     }
                 }
+                // Settings re-emit for unrelated changes: redraw only when what's shown changes.
+                .distinctUntilChanged()
                 .collect { state ->
                     if (state == null) hidePill() else render(state.first, state.second, state.third)
                 }

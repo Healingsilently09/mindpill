@@ -26,6 +26,8 @@ import com.mindpill.app.domain.LongVideoPolicy
 import com.mindpill.app.domain.Platform
 import com.mindpill.app.domain.ReelCardClassifier
 import com.mindpill.app.domain.VideoGate
+import com.mindpill.app.domain.FrameBudget
+import kotlinx.coroutines.channels.Channel
 import com.mindpill.app.domain.ReelFingerprint
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.ShieldMatcher
@@ -42,6 +44,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -69,6 +72,34 @@ class MindPillAccessibilityService : AccessibilityService() {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val shieldDispatcher = Dispatchers.Default.limitedParallelism(1)
     private var shieldJob: Job? = null
+
+    /**
+     * Reading a settled reel card happens here, one card at a time, off the main thread (where the
+     * floating pill and the Dynamic Island draw) and at most [NODES_PER_FRAME] node fetches per
+     * frame, so the watched app's UI thread, which answers every fetch, keeps its frames too.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val nodeDispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val cardBudget = FrameBudget(perFrame = NODES_PER_FRAME, clock = SystemClock::uptimeMillis)
+    private val shieldBudget = FrameBudget(perFrame = NODES_PER_FRAME, clock = SystemClock::uptimeMillis)
+
+    /** Settled swipes, processed strictly in order (card read in the background, counted on main). */
+    private val settles = Channel<Settle>(Channel.UNLIMITED)
+
+    private class Settle(val platform: Platform, val from: Int, val to: Int, val at: Long, val source: AccessibilityNodeInfo)
+
+    /** A new reel whose player wasn't attached yet when it settled: looked at again shortly. */
+    private class Pending(val id: Long, val platform: Platform, val at: Long, val source: AccessibilityNodeInfo)
+    private var pending: Pending? = null
+    private var pendingIds = 0L
+
+    /** Whether a scrolled list (by node identity) sits inside a reel card; saves re-walking its parents on every event. */
+    private val pagerVerdicts = object : LinkedHashMap<Int, Boolean>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Boolean>?) = size > 16
+    }
+
+    /** Counted reels waiting to be written (batched: one encrypted transaction for a quick run of swipes). */
+    private val reelWrites = Channel<Pair<Platform, Long>>(Channel.UNLIMITED)
 
     /** The social app last in the foreground, so leaving it can clear its swipe memory. */
     private var foregroundSocial: Platform? = null
@@ -131,6 +162,8 @@ class MindPillAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         container = appContainer
         overlay = BlockOverlayController(this)
+        scope.launch { processSettles() }
+        scope.launch { writeReels() }
         LiveState.accessibilityConnected.value = true
         screenOn = getSystemService(PowerManager::class.java)?.isInteractive ?: true
 
@@ -214,7 +247,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                 // feeds are smaller lists and never count.
                 val fromPager = SurfaceIds.isReelPager(platform, viewId) ||
                     (surface == platform && (className.contains("ViewPager") || className.contains("RecyclerView")) &&
-                        source != null && !isHorizontal(event) && fillsScreen(source) && !isNestedList(source))
+                        source != null && !isHorizontal(event) && isFullScreenPager(source))
                 if (!fromPager) {
                     source?.recycleCompat()
                     requestSurfaceCheck(platform)
@@ -236,26 +269,82 @@ class MindPillAccessibilityService : AccessibilityService() {
                     if (swipeCounter.onScroll(platform, from, to, now)) onReelCounted(platform, now)
                     return
                 }
-                // Settled on a reel: read who/what it is right now, while the node still describes
-                // this card (read later, a recycled view can already show the next one), then count.
-                val card = try {
-                    visibleCardTexts(source)
-                } finally {
-                    source.recycleCompat()
-                }
-                // Ads and photo posts keep their place in the feed (so the steps around them stay
-                // right) but never count: only a card with a video player is a reel you watched.
-                val ad = ReelCardClassifier.isAd(card.all)
-                val video = videoGate.isVideo(platform, card.hasVideo)
-                if (swipeCounter.onScroll(platform, from, to, now, ReelFingerprint.of(card.content), countable = !ad && video)) {
-                    onReelCounted(platform, now)
-                }
-                saveSwipeMemorySoon()
+                // Settled on a reel: its card is read in the background (budgeted), then counted
+                // here on the main thread, in the order the swipes happened.
+                settles.trySend(Settle(platform, from, to, now, source))
             }
             // Content changes are noisy; they only schedule one throttled surface check.
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> requestSurfaceCheck(platform)
         }
+    }
+
+    /** Reads each settled card off the main thread, then counts it on main (in order). */
+    private suspend fun processSettles() {
+        for (settle in settles) {
+            val card = withContext(nodeDispatcher) {
+                runCatching { visibleCardTexts(settle.source, cardBudget) }.getOrDefault(CardTexts(emptyList(), emptyList(), hasVideo = false))
+            }
+            onSettled(settle, card)
+        }
+    }
+
+    private fun onSettled(settle: Settle, card: CardTexts) {
+        val platform = settle.platform
+        // A previous card still waiting for its second look: you moved on, so it counts.
+        resolvePending(superseded = true)
+        // Ads keep their place in the feed (so the steps around them stay right) but never count.
+        val ad = ReelCardClassifier.isAd(card.all)
+        val isNew = swipeCounter.onScroll(platform, settle.from, settle.to, settle.at, ReelFingerprint.of(card.content), countable = !ad)
+        saveSwipeMemorySoon()
+        if (!isNew) {
+            settle.source.recycleCompat()
+            return
+        }
+        // Photo posts never count either: only a card with a video player is a reel you watched.
+        when (videoGate.firstLook(platform, card.hasVideo)) {
+            VideoGate.Verdict.RECHECK -> {
+                val p = Pending(++pendingIds, platform, settle.at, settle.source)
+                pending = p
+                recheck(p, attempt = 1)
+            }
+            VideoGate.Verdict.VIDEO -> {
+                settle.source.recycleCompat()
+                onReelCounted(platform, settle.at)
+            }
+            VideoGate.Verdict.NOT_VIDEO -> settle.source.recycleCompat()
+        }
+    }
+
+    /** Looks at a pending card again after the player had time to attach (300 ms, then 700 ms). */
+    private fun recheck(p: Pending, attempt: Int) {
+        scope.launch {
+            delay(if (attempt == 1) RECHECK_FIRST_MS else RECHECK_LAST_MS - RECHECK_FIRST_MS)
+            if (pending?.id != p.id) return@launch
+            val hasVideo = withContext(nodeDispatcher) {
+                runCatching { p.source.refresh() && visibleCardTexts(p.source, cardBudget, videoOnly = true).hasVideo }.getOrDefault(false)
+            }
+            if (pending?.id != p.id) return@launch
+            when (videoGate.recheck(p.platform, hasVideo, last = attempt >= 2)) {
+                VideoGate.Verdict.VIDEO -> {
+                    clearPending()
+                    onReelCounted(p.platform, p.at)
+                }
+                VideoGate.Verdict.NOT_VIDEO -> clearPending()
+                VideoGate.Verdict.RECHECK -> recheck(p, attempt + 1)
+            }
+        }
+    }
+
+    private fun resolvePending(superseded: Boolean) {
+        val p = pending ?: return
+        clearPending()
+        if (superseded && videoGate.superseded(p.platform) == VideoGate.Verdict.VIDEO) onReelCounted(p.platform, p.at)
+    }
+
+    private fun clearPending() {
+        pending?.source?.recycleCompat()
+        pending = null
     }
 
     private fun requestSurfaceCheck(platform: Platform) {
@@ -353,6 +442,19 @@ class MindPillAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * A full-screen vertical list that isn't nested in a reel card. Decided once per list (its
+     * node identity) instead of walking up to [MAX_PARENT_DEPTH] parents on every scroll event.
+     */
+    private fun isFullScreenPager(node: AccessibilityNodeInfo): Boolean {
+        // Bounds come with the node (no fetch) and can change as the list animates in, so they're
+        // checked every time; only the structural "nested in a reel card" answer is remembered.
+        if (!fillsScreen(node)) return false
+        val key = node.hashCode()
+        val nested = pagerVerdicts[key] ?: isNestedList(node).also { pagerVerdicts[key] = it }
+        return !nested
+    }
+
     private fun fillsScreen(node: AccessibilityNodeInfo): Boolean {
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
@@ -360,11 +462,18 @@ class MindPillAccessibilityService : AccessibilityService() {
         return ReelCardClassifier.isFullScreenPager(bounds.width(), bounds.height(), dm.widthPixels, dm.heightPixels)
     }
 
-    private fun visibleCardTexts(pager: AccessibilityNodeInfo): CardTexts {
+    /**
+     * The pager's most visible child and its texts / player surface, breadth first. Every node
+     * fetch takes one unit of [budget] (at most [NODES_PER_FRAME] per frame, then it waits for the
+     * next frame). [videoOnly]: just look for the player (a second look at a pending card).
+     */
+    private suspend fun visibleCardTexts(pager: AccessibilityNodeInfo, budget: FrameBudget, videoOnly: Boolean = false): CardTexts {
         val bounds = Rect()
         var card: AccessibilityNodeInfo? = null
         var bestArea = 0
+        budget.await()
         for (i in 0 until pager.childCount.coerceAtMost(6)) {
+            budget.await()
             val child = pager.getChild(i) ?: continue
             child.getBoundsInScreen(bounds)
             val area = if (child.isVisibleToUser) bounds.width() * bounds.height() else 0
@@ -385,18 +494,23 @@ class MindPillAccessibilityService : AccessibilityService() {
         var visited = 0
         try {
             // Texts come from the first few dozen nodes; the search for a video surface may go deeper.
-            while (queue.isNotEmpty() && visited < MAX_VIDEO_SEARCH_NODES && !(hasVideo && (out.size >= 8 || visited >= MAX_CARD_NODES))) {
+            while (queue.isNotEmpty() && visited < MAX_VIDEO_SEARCH_NODES && !(hasVideo && (videoOnly || out.size >= 8 || visited >= MAX_CARD_NODES))) {
                 val node = queue.poll() ?: break
                 visited++
                 try {
                     val cls = node.className?.toString().orEmpty()
                     if (!hasVideo && ReelCardClassifier.isVideoSurface(cls, node.viewIdResourceName)) hasVideo = true
-                    val text = if (visited <= MAX_CARD_NODES) (node.text ?: node.contentDescription)?.toString() else null
+                    val text = if (!videoOnly && visited <= MAX_CARD_NODES) (node.text ?: node.contentDescription)?.toString() else null
                     if (text != null) {
                         all.add(text) // everything, buttons included, for spotting ads
                         if (!cls.contains("Button") && text.lowercase() !in GENERIC_LABELS && out.size < 8) out.add(text)
                     }
-                    for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+                    budget.await()
+                    val n = node.childCount
+                    for (i in 0 until n) {
+                        budget.await()
+                        node.getChild(i)?.let(queue::add)
+                    }
                 } finally {
                     node.recycleCompat()
                 }
@@ -479,11 +593,40 @@ class MindPillAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * A reel counted: the pill shows it at once (LiveCounts), the limit is checked against that
+     * live count, and the encrypted write is queued. Writes are batched (one transaction for a
+     * quick run of swipes) and the home-screen widget is refreshed at most every few seconds.
+     */
     private fun onReelCounted(platform: Platform, at: Long) {
-        scope.launch {
-            withContext(Dispatchers.IO) { container.usage.recordReel(platform, at) }
-            MindPillWidgetProvider.requestUpdate(this@MindPillAccessibilityService)
-            enforceBlocks(platform)
+        LiveState.counts.counted(epochDayOf(at), platform)
+        reelWrites.trySend(platform to at)
+        enforceBlocks(platform)
+    }
+
+    private fun epochDayOf(at: Long) = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
+
+    /** Drains [reelWrites]: waits a moment for more swipes, writes them in one go, then the widget. */
+    private suspend fun writeReels() {
+        var widgetDueAt = 0L
+        while (true) {
+            val batch = arrayListOf(reelWrites.receive())
+            try {
+                delay(WRITE_BATCH_MS)
+            } finally {
+                // Written even if the service is going away mid-wait: a counted reel is never lost.
+                while (true) batch.add(reelWrites.tryReceive().getOrNull() ?: break)
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { container.usage.recordReels(batch) } }
+            }
+            // Widget: trailing refresh, at most one broadcast per WIDGET_MIN_MS while you swipe.
+            val now = SystemClock.uptimeMillis()
+            if (now >= widgetDueAt) {
+                widgetDueAt = now + WIDGET_MIN_MS
+                scope.launch {
+                    delay(WIDGET_MIN_MS)
+                    MindPillWidgetProvider.requestUpdate(this@MindPillAccessibilityService)
+                }
+            }
         }
     }
 
@@ -493,8 +636,12 @@ class MindPillAccessibilityService : AccessibilityService() {
             val s = settings
             val config = s.blockConfig(schedules).copy(studyUntil = TimerEngine.studyEndsAt())
             val (count, recent) = withContext(Dispatchers.IO) {
-                // This platform's own count: Instagram and YouTube limits are independent.
-                val count = container.usage.countOn(now.toLocalDate(), platform)
+                // This platform's own count: Instagram and YouTube limits are independent. The
+                // live count includes reels whose batched write hasn't landed yet.
+                val day = now.toLocalDate()
+                val stored = container.usage.countOn(day, platform)
+                LiveState.counts.sawDb(day.toEpochDay(), platform, stored)
+                val count = LiveState.counts.current(day.toEpochDay(), platform)
                 val recent = if (s.cooldownEnabled) {
                     container.usage.reelTimesSince(System.currentTimeMillis() - config.cooldown.windowMillis)
                 } else {
@@ -581,7 +728,7 @@ class MindPillAccessibilityService : AccessibilityService() {
 
         shieldJob?.cancel()
         shieldJob = scope.launch(shieldDispatcher) {
-            scanWindow(pkg, isBrowser, texts)
+            scanWindow(pkg, isBrowser, texts, shieldBudget)
             if (texts.any { matcher.match(it) != null }) {
                 withContext(Dispatchers.Main.immediate) { triggerShield() }
             }
@@ -589,7 +736,7 @@ class MindPillAccessibilityService : AccessibilityService() {
     }
 
     /** Collects the address bar (browsers) and web-view titles of the active window. Background thread. */
-    private fun scanWindow(pkg: String, isBrowser: Boolean, out: MutableList<String>) {
+    private suspend fun scanWindow(pkg: String, isBrowser: Boolean, out: MutableList<String>, budget: FrameBudget) {
         val root = rootInActiveWindow ?: return
         try {
             if (root.packageName?.toString() != pkg) return
@@ -601,7 +748,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-            collectWebViewTitles(root, out)
+            collectWebViewTitles(root, out, budget)
         } finally {
             root.recycleCompat()
         }
@@ -611,7 +758,7 @@ class MindPillAccessibilityService : AccessibilityService() {
      * Bounded breadth-first scan for WebView nodes; their text is usually the page title or URL.
      * Every child obtained here is recycled exactly once (the caller owns [root]).
      */
-    private fun collectWebViewTitles(root: AccessibilityNodeInfo, out: MutableList<String>) {
+    private suspend fun collectWebViewTitles(root: AccessibilityNodeInfo, out: MutableList<String>, budget: FrameBudget) {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
@@ -625,7 +772,12 @@ class MindPillAccessibilityService : AccessibilityService() {
                         node.text?.let { out.add(it.toString()) }
                         node.contentDescription?.let { out.add(it.toString()) }
                     } else {
-                        for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+                        budget.await()
+                        val n = node.childCount
+                        for (i in 0 until n) {
+                            budget.await()
+                            node.getChild(i)?.let(queue::add)
+                        }
                     }
                 } finally {
                     if (node !== root) node.recycleCompat()
@@ -666,6 +818,10 @@ class MindPillAccessibilityService : AccessibilityService() {
         if (shutDown) return
         shutDown = true
         if (::container.isInitialized) {
+            clearPending()
+            // Reels counted in the last moment, not yet written.
+            val unwritten = generateSequence { reelWrites.tryReceive().getOrNull() }.toList()
+            if (unwritten.isNotEmpty()) CoroutineScope(Dispatchers.IO).launch { container.usage.recordReels(unwritten) }
             saveSwipeMemoryNow()
             val now = System.currentTimeMillis()
             listOfNotNull(watchTracker.update(null, now), longTracker.update(null, now)).forEach { seg ->
@@ -692,6 +848,12 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val MAX_CARD_NODES = 40
         const val MAX_VIDEO_SEARCH_NODES = 140
         const val MAX_PARENT_DEPTH = 8
+        /** Node fetches per display frame while reading a card or scanning for the Shield. */
+        const val NODES_PER_FRAME = 35
+        const val RECHECK_FIRST_MS = 300L
+        const val RECHECK_LAST_MS = 700L
+        const val WRITE_BATCH_MS = 250L
+        const val WIDGET_MIN_MS = 3_000L
         const val SAVE_DELAY_MS = 1_500L
         /** Windows that open over an app without leaving it. */
         val SYSTEM_SHEETS = setOf(

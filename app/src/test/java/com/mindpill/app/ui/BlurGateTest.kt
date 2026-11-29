@@ -2,7 +2,7 @@ package com.mindpill.app.ui
 
 import androidx.compose.runtime.mutableStateOf
 import com.mindpill.app.ui.components.BlurGate
-import com.mindpill.app.ui.components.FlingTracker
+import com.mindpill.app.ui.components.MotionTracker
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,17 +22,19 @@ class BlurGateTest {
         assertTrue(pager.paused)
     }
 
-    @Test fun `flings are counted so overlapping lists don't resume blur early`() {
-        val flings = FlingTracker()
-        assertFalse(flings.flinging)
-        flings.started()
-        flings.started()
-        flings.stopped()
-        assertTrue(flings.flinging)
-        flings.stopped()
-        assertFalse(flings.flinging)
-        flings.stopped() // never below zero
-        flings.started()
-        assertTrue(flings.flinging)
+    @Test fun `scrolls and idle animations are counted so overlapping motions don't resume blur early`() {
+        val motion = MotionTracker()
+        assertFalse(motion.moving)
+        motion.scrollStarted()
+        motion.animationStarted()
+        motion.scrollStopped()
+        assertTrue(motion.moving)        // the mascot is still bobbing
+        assertFalse(motion.scrolling)    // but nothing scrolls, so the mascot itself may move
+        motion.animationStopped()
+        assertFalse(motion.moving)
+        motion.scrollStopped()           // never below zero
+        motion.animationStopped()
+        motion.scrollStarted()
+        assertTrue(motion.moving && motion.scrolling)
     }
 }

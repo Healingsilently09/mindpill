@@ -78,7 +78,8 @@ val LocalGlassBlur = staticCompositionLocalOf { GlassBlur(enabled = false) }
 val LocalScreenHaze = compositionLocalOf<HazeState?> { null }
 
 /**
- * When live blur steps aside: while a page or tab slides, and while a list flings. Bars then show
+ * When live blur steps aside: while a page or tab slides, while anything scrolls or is dragged,
+ * and while an idle animation runs in the content (see [MotionTracker]). Bars then show
  * their frosted tint, so those frames are pure GPU translation with no re-blur, at any refresh
  * rate (60 to 185 Hz panels alike).
  *
@@ -103,19 +104,30 @@ fun rememberBlurGate(paused: () -> Boolean): BlurGate {
 }
 
 /**
- * How many lists are flinging right now (after the finger lifts, until they settle). Blur pauses
- * while any does: a fling moves content too fast to see blur detail, yet each frame would pay
- * for a full re-blur under every bar.
+ * What is moving on screen right now, for the blur gate. Live blur is fully decoupled from touch:
+ * it pauses while any list or the tab bar is being dragged or is flinging ([scrolling]), and
+ * while an idle animation such as the Brain mascot's bob runs inside the blurred content (each of
+ * its frames would otherwise force every bar above it to re-blur). Counts, so overlapping motions
+ * never resume blur early; read as snapshot state, so nothing recomposes when they change.
  */
 @Stable
-class FlingTracker {
-    private var active by mutableIntStateOf(0)
-    val flinging: Boolean get() = active > 0
-    fun started() { active++ }
-    fun stopped() { if (active > 0) active-- }
+class MotionTracker {
+    private var scrolls by mutableIntStateOf(0)
+    private var animations by mutableIntStateOf(0)
+
+    /** A list or the tab bar is being dragged or is flinging. */
+    val scrolling: Boolean get() = scrolls > 0
+
+    /** Anything that pauses blur: scrolling, or an idle animation in the content. */
+    val moving: Boolean get() = scrolls > 0 || animations > 0
+
+    fun scrollStarted() { scrolls++ }
+    fun scrollStopped() { if (scrolls > 0) scrolls-- }
+    fun animationStarted() { animations++ }
+    fun animationStopped() { if (animations > 0) animations-- }
 }
 
-val LocalFlingTracker = staticCompositionLocalOf { FlingTracker() }
+val LocalMotionTracker = staticCompositionLocalOf { MotionTracker() }
 
 /**
  * The shared, fixed backdrop is a blur source only for the screen currently on display: that

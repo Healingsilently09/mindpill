@@ -311,19 +311,83 @@ class ReelTrackingTest {
         val gate = VideoGate(window = 12, minShare = 0.5f, minSamples = 4)
         val ig = Platform.INSTAGRAM
         // Until players have been seen on most cards, a missing player is not trusted.
-        assertTrue(gate.isVideo(ig, false))
-        repeat(6) { assertTrue(gate.isVideo(ig, true)) }
-        assertFalse(gate.isVideo(ig, false))  // a photo post in a video feed
-        assertTrue(gate.isVideo(ig, true))
+        assertEquals(VideoGate.Verdict.VIDEO, gate.firstLook(ig, false))
+        repeat(6) { assertEquals(VideoGate.Verdict.VIDEO, gate.firstLook(ig, true)) }
+        // A photo post in a video feed: looked at again, still no player, so it doesn't count.
+        assertEquals(VideoGate.Verdict.RECHECK, gate.firstLook(ig, false))
+        assertEquals(VideoGate.Verdict.RECHECK, gate.recheck(ig, false, last = false))
+        assertEquals(VideoGate.Verdict.NOT_VIDEO, gate.recheck(ig, false, last = true))
+        assertEquals(VideoGate.Verdict.VIDEO, gate.firstLook(ig, true))
+    }
+
+    @Test fun `a player that attaches after the swipe settles still counts, every time`() {
+        val gate = VideoGate(window = 12, minShare = 0.5f, minSamples = 4)
+        val ig = Platform.INSTAGRAM
+        repeat(8) { gate.firstLook(ig, true) }
+        // The bug: 2-3 reels in a row whose player wasn't attached yet at the settle froze the count.
+        repeat(5) {
+            assertEquals(VideoGate.Verdict.RECHECK, gate.firstLook(ig, false))
+            assertEquals(VideoGate.Verdict.VIDEO, gate.recheck(ig, true, last = false))
+        }
+        // And those late players kept the gate's trust: a real photo is still recognised.
+        assertTrue(gate.trusted(ig))
+        assertEquals(VideoGate.Verdict.RECHECK, gate.firstLook(ig, false))
+        assertEquals(VideoGate.Verdict.NOT_VIDEO, gate.recheck(ig, false, last = true))
+    }
+
+    @Test fun `a card swiped past before its second look counts and teaches nothing`() {
+        val gate = VideoGate(window = 12, minShare = 0.5f, minSamples = 4)
+        val yt = Platform.YOUTUBE
+        repeat(6) { gate.firstLook(yt, true) }
+        repeat(20) {
+            assertEquals(VideoGate.Verdict.RECHECK, gate.firstLook(yt, false))
+            assertEquals(VideoGate.Verdict.VIDEO, gate.superseded(yt))
+        }
+        assertTrue(gate.trusted(yt))
     }
 
     @Test fun `an app version that hides its player can never freeze counting`() {
         val gate = VideoGate(window = 12, minShare = 0.5f, minSamples = 4)
         val yt = Platform.YOUTUBE
-        repeat(6) { gate.isVideo(yt, true) }
+        repeat(6) { gate.firstLook(yt, true) }
         // After an update no card shows a player any more: soon every card counts again.
-        val results = (1..12).map { gate.isVideo(yt, false) }
-        assertTrue(results.takeLast(4).all { it })
+        val results = (1..12).map {
+            when (gate.firstLook(yt, false)) {
+                VideoGate.Verdict.RECHECK -> gate.recheck(yt, false, last = true)
+                else -> VideoGate.Verdict.VIDEO
+            }
+        }
+        assertTrue(results.takeLast(4).all { it == VideoGate.Verdict.VIDEO })
+    }
+
+    @Test fun `the node budget allows 35 fetches per 16 ms frame`() {
+        var now = 1_000L
+        val budget = FrameBudget(perFrame = 35, frameMs = 16, clock = { now })
+        repeat(35) { assertEquals(0L, budget.take()) }
+        assertEquals(16L, budget.take()) // the 36th waits for the next frame
+        now += 10
+        assertEquals(6L, budget.take())
+        now += 6
+        repeat(35) { assertEquals(0L, budget.take()) }
+        assertTrue(budget.take() > 0)
+    }
+
+    @Test fun `live counts rise at once, follow the database and never go down`() {
+        val c = LiveCounts()
+        val day = 20_000L
+        val ig = Platform.INSTAGRAM
+        c.sawDb(day, ig, 10)
+        assertEquals(11, c.counted(day, ig))      // shown instantly, before the write lands
+        assertEquals(12, c.counted(day, ig))
+        c.sawDb(day, ig, 11)                      // the batch is halfway written: no dip
+        assertEquals(12, c.current(day, ig))
+        c.sawDb(day, ig, 12)
+        assertEquals(12, c.current(day, ig))      // caught up: no double count
+        c.sawDb(day, ig, 40)                      // a cloud restore added reels
+        assertEquals(40, c.current(day, ig))
+        assertEquals(41, c.counted(day, ig))
+        assertEquals(0, c.current(day, Platform.YOUTUBE)) // platforms are independent
+        assertEquals(0, c.current(day + 1, ig))           // and so are days
     }
 
     @Test fun `video surfaces are recognised by class or id`() {

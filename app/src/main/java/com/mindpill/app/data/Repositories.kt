@@ -32,6 +32,18 @@ class UsageRepository(
         reels.insert(ReelEventEntity(timestamp = at, epochDay = zdt.toLocalDate().toEpochDay(), hour = zdt.hour, platform = platform.name))
     }
 
+    /** Several counted reels in one transaction (one encrypted write for a quick run of swipes). */
+    suspend fun recordReels(events: List<Pair<Platform, Long>>) {
+        if (events.isEmpty()) return
+        val z = zone()
+        reels.insertAll(
+            events.map { (platform, at) ->
+                val zdt = Instant.ofEpochMilli(at).atZone(z)
+                ReelEventEntity(timestamp = at, epochDay = zdt.toLocalDate().toEpochDay(), hour = zdt.hour, platform = platform.name)
+            },
+        )
+    }
+
     suspend fun recordWatch(segment: WatchSegment) {
         val day = Instant.ofEpochMilli(segment.start).atZone(zone()).toLocalDate().toEpochDay()
         watch.insert(

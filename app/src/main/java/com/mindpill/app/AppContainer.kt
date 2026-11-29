@@ -60,6 +60,8 @@ object LiveState {
     val appInForeground = MutableStateFlow(false)
     /** Screen bounds of the Reels/Shorts Brain Pill while it shows (the island avoids it). */
     val pillBounds = MutableStateFlow<android.graphics.Rect?>(null)
+    /** Today's counts as the pill shows them: instant on each reel, kept in step with the database. */
+    val counts = com.mindpill.app.domain.LiveCounts()
 }
 
 class MindPillApp : Application() {
