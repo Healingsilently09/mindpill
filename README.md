@@ -91,7 +91,8 @@ Accounts need a Firebase project; without one the app builds and runs with accou
 3. Enable **Authentication → Sign-in method → Google**, and make sure **Phone** is disabled: the app no longer uses SMS sign-in, and leaving it on would let anyone holding the project's public API key send SMS codes billed to your project.
 4. Create a **Cloud Firestore** database and publish `firebase/firestore.rules`.
 5. **App Check:** in App Check, register the Android app with **Play Integrity**, then turn on **Enforce** for Authentication and Cloud Firestore. From then on only the genuine app on a real device is served; a script holding the project's public API key is refused. Play Integrity only vouches for copies installed from Google Play, so enforce once MindPill is distributed there. Until then leave App Check in monitoring mode, or sideloaded copies (like the GitHub APK) can't sign in. Debug builds print an App Check debug token to logcat; add it under **Manage debug tokens**.
-6. Download `google-services.json` (git-ignored, never committed). Either place it at `app/google-services.json` for local builds, or store it base64-encoded in the `GOOGLE_SERVICES_JSON` repository secret, which CI writes into place before building.
+6. Download `google-services.json` and commit it as `app/google-services.json` (this repository is private, and its values ship inside every APK anyway). A base64-encoded `GOOGLE_SERVICES_JSON` repository secret, if set, overrides it in CI.
+7. Under **Project settings → Your apps → Android**, add the release key's fingerprints (SHA-1 and SHA-256 of `app/mindpill-release.jks`, printed by `keytool -list -v -keystore app/mindpill-release.jks`).
 
 ## Security
 
@@ -129,7 +130,7 @@ Requirements: JDK 17 and the Android SDK (platform 35).
 ./gradlew test assembleRelease
 ```
 
-The optimised APK (R8-shrunk, unused resources removed, baseline profile included, signed with the standard debug signing config) is written to `app/build/outputs/apk/release/app-release.apk`; `assembleDebug` still builds an unoptimised debug APK for development. CI (`.github/workflows/build-apk.yml`) runs `test assembleRelease` on every push to `main`, lists the merged manifest's permissions, uploads `app-release.apk` (and R8's `mapping.txt`, privately) as artifacts and publishes it as **MindPill.apk** on the rolling `latest` release.
+The optimised APK (R8-shrunk, unused resources removed, baseline profile included, signed with MindPill's permanent release key from `app/keystore.properties`, so every build installs as an update) is written to `app/build/outputs/apk/release/app-release.apk`; `assembleDebug` still builds an unoptimised debug APK for development. CI (`.github/workflows/build-apk.yml`) runs `test assembleRelease` on every push to `main`, lists the merged manifest's permissions, uploads `app-release.apk` (and R8's `mapping.txt`, privately) as artifacts and publishes it as **MindPill.apk** on the rolling `latest` release.
 
 ## Project layout
 

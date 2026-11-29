@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.compose.compiler.gradle.ComposeFeatureFlag
 
 plugins {
@@ -39,17 +40,34 @@ android {
         versionName = "1.0.$autoVersionCode"
     }
 
+    // MindPill's permanent release key (app/keystore.properties + app/mindpill-release.jks), so
+    // every build, on any machine or CI runner, is signed the same way: updates install over
+    // older versions, and the SHA-1/SHA-256 registered in Firebase always match. Falls back to
+    // the debug key only if the keystore isn't there.
+    val releaseKey = file("keystore.properties").takeIf { it.exists() }?.let { f ->
+        Properties().apply { f.inputStream().use { load(it) } }
+    }
+    signingConfigs {
+        if (releaseKey != null) {
+            create("release") {
+                storeFile = file(releaseKey.getProperty("storeFile"))
+                storePassword = releaseKey.getProperty("storePassword")
+                keyAlias = releaseKey.getProperty("keyAlias")
+                keyPassword = releaseKey.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             // The APK CI publishes: R8-optimised (shrunk, inlined, devirtualised) with unused
-            // resources removed, and signed with the standard debug signing config so it keeps
-            // installing over earlier builds signed the same way.
+            // resources removed, and signed with MindPill's permanent release key.
             isMinifyEnabled = true
             isShrinkResources = true
             // Phones only: SQLCipher's native library is ~5 MB per ABI, and x86 builds only serve
             // emulators (the debug APK keeps every ABI).
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

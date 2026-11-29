@@ -57,8 +57,8 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      # Accounts need the Firebase project's config. Store app/google-services.json (base64) in the
-      # GOOGLE_SERVICES_JSON repository secret; without it the APK builds with accounts switched off.
+      # Accounts need the Firebase project's config: app/google-services.json, committed in this
+      # private repo. A GOOGLE_SERVICES_JSON repository secret (base64), if set, overrides it.
       - name: Firebase config
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -67,11 +67,11 @@ jobs:
             echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
             echo "google-services.json written"
           else
-            echo "No GOOGLE_SERVICES_JSON secret: building without accounts"
+            if [ -f app/google-services.json ]; then echo "Using app/google-services.json from the repo"; else echo "No Firebase config: building without accounts"; fi
           fi
 
       # The shipped APK is the release build: R8-optimised and resource-shrunk, with a baseline
-      # profile, signed with the standard debug signing config (see app/build.gradle.kts).
+      # profile, signed with MindPill's permanent release key (see app/build.gradle.kts).
       - name: Unit tests and optimised release build
         run: ./gradlew test assembleRelease --stacktrace
 
@@ -132,7 +132,7 @@ jobs:
           NOTES="Automated optimised build of ${SHA:0:7} from \`main\` (R8-shrunk, with a baseline profile).
 
           Download **MindPill.apk** below and install it on your Android phone (allow installs from unknown sources).
-          It is signed with the standard debug signing config and replaced on every push to main.
+          It is signed with MindPill's permanent release key, so it installs as an update, and is replaced on every push to main.
 
           Build log: ${RUN_URL}"
 
