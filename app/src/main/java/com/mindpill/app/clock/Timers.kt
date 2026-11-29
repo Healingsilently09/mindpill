@@ -1,5 +1,6 @@
 package com.mindpill.app.clock
 
+import com.mindpill.app.security.SecureFile
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.Service
@@ -47,7 +48,8 @@ object TimerEngine {
     private val _timers = MutableStateFlow<List<HabitTimer>>(emptyList())
     val timers: StateFlow<List<HabitTimer>> = _timers.asStateFlow()
     private var nextId = 1L
-    private var store: java.io.File? = null
+    /** Sealed with the Keystore master key (an older plain timers.txt is read once and replaced). */
+    private var store: SecureFile? = null
 
     private fun now() = System.currentTimeMillis()
 
@@ -58,8 +60,8 @@ object TimerEngine {
      */
     fun restore(context: Context) {
         val app = context.applicationContext
-        val file = java.io.File(app.noBackupFilesDir, "timers.txt").also { store = it }
-        val saved = runCatching { if (file.exists()) TimerCodec.decode(file.readText()) else emptyList() }.getOrDefault(emptyList())
+        val file = SecureFile(app, "timers.txt").also { store = it }
+        val saved = runCatching { file.readText()?.let(TimerCodec::decode) ?: emptyList() }.getOrDefault(emptyList())
         if (saved.isEmpty()) return
         _timers.value = saved
         nextId = saved.maxOf { it.id } + 1
@@ -256,14 +258,21 @@ class TimerService : Service() {
 
 /** Minutes studied per day (Study Mode sessions), kept on the device. Main thread only. */
 object StudyLog {
-    private const val PREFS = "study_log"
+    private const val LEGACY_PREFS = "study_log"
     private const val KEY = "entries"
+    private const val FILE = "study_log.bin"
     private const val KEEP_DAYS = 120
     private val _entries = MutableStateFlow<List<StudyEntry>>(emptyList())
     val entries: StateFlow<List<StudyEntry>> = _entries.asStateFlow()
 
+    /** Sealed with the Keystore master key; the plain SharedPreferences copy of older versions is moved in once. */
     fun restore(context: Context) {
-        val text = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "").orEmpty()
+        val app = context.applicationContext
+        val file = SecureFile(app, FILE)
+        val legacy = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        val text = runCatching { file.readText() }.getOrNull() ?: legacy.getString(KEY, null)?.also { old ->
+            runCatching { file.writeText(old) }.onSuccess { legacy.edit().clear().commit(); app.deleteSharedPreferences(LEGACY_PREFS) }
+        }.orEmpty()
         _entries.value = StudyStats.decode(text)
     }
 
@@ -272,7 +281,7 @@ object StudyLog {
         if (days.isEmpty()) return
         val next = _entries.value.filter { it.epochDay !in days.keys } + days.flatMap { (d, list) -> list.map { StudyEntry(d, it) } }
         _entries.value = next.sortedBy { it.epochDay }
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, StudyStats.encode(_entries.value)).apply()
+        save(context)
     }
 
     fun add(context: Context, minutes: Int) {
@@ -280,6 +289,10 @@ object StudyLog {
         val today = LocalDate.now().toEpochDay()
         val next = (_entries.value + StudyEntry(today, minutes)).filter { it.epochDay > today - KEEP_DAYS }
         _entries.value = next
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, StudyStats.encode(next)).apply()
+        save(context)
+    }
+
+    private fun save(context: Context) {
+        runCatching { SecureFile(context.applicationContext, FILE).writeText(StudyStats.encode(_entries.value)) }
     }
 }

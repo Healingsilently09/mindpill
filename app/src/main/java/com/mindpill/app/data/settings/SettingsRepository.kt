@@ -12,7 +12,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.mindpill.app.security.SecurePreferences
 import com.mindpill.app.domain.Platform
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -20,7 +20,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "mindpill_settings")
+/** Encrypted at rest with the Keystore master key (see SecurePreferences). */
+private val Context.dataStore: DataStore<Preferences> get() = SecurePreferences.get(this, "mindpill_settings")
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.dataStore

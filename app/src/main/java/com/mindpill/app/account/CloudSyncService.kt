@@ -14,7 +14,7 @@ interface LocalStore {
 interface CloudStore {
     /** The account's backup, or null if it has never synced. */
     suspend fun load(uid: String): SyncSnapshot?
-    /** Adds what the cloud is missing ([delta]); small lists are rewritten from [merged]. */
+    /** Stores the new backup ([merged]; [delta] is what the cloud was missing). Throws [BackupConflictException] on a race. */
     suspend fun save(uid: String, delta: SyncDelta, merged: SyncSnapshot)
 }
 
@@ -29,7 +29,19 @@ data class SyncResult(val downloadedReels: Int, val uploadedReels: Int, val down
  * nothing, and signing in on a new or reset phone restores everything without double counting.
  */
 class CloudSyncService(private val local: LocalStore, private val cloud: CloudStore) {
+    /** Retries on top of the newer backup when another phone uploaded at the same moment. */
     suspend fun sync(uid: String): SyncResult {
+        repeat(MAX_ATTEMPTS - 1) {
+            try {
+                return syncOnce(uid)
+            } catch (e: BackupConflictException) {
+                // Load the other phone's upload and merge again.
+            }
+        }
+        return syncOnce(uid)
+    }
+
+    private suspend fun syncOnce(uid: String): SyncResult {
         val mine = local.snapshot()
         val theirs = cloud.load(uid)
         val merged = SyncMerge.merge(mine, theirs)
@@ -43,6 +55,10 @@ class CloudSyncService(private val local: LocalStore, private val cloud: CloudSt
             downloaded = toLocal.size(),
             uploaded = toCloud.size(),
         )
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 3
     }
 
     private fun SyncDelta.size(): Int =

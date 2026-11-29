@@ -18,6 +18,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import com.mindpill.app.account.Passphrases
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
@@ -157,8 +165,21 @@ fun LoginScreen(onBack: () -> Unit) {
                         onAddPhone = sendCode,
                     )
                 }
-                item("sync") {
-                    SyncCard(s.sync, busy = busy, onSync = { run { auth.syncNow() } })
+                val locked = s.sync as? SyncStatus.NeedsPassphrase
+                if (locked != null) {
+                    item("passphrase") {
+                        PassphraseCard(
+                            existing = locked.existing,
+                            busy = busy,
+                            onCreate = { p, c -> run { auth.createBackup(p, c) } },
+                            onUnlock = { p -> run { auth.unlockBackup(p) } },
+                            onReset = { p, c -> run { auth.resetBackup(p, c) } },
+                        )
+                    }
+                } else {
+                    item("sync") {
+                        SyncCard(s.sync, busy = busy, onSync = { run { auth.syncNow() } })
+                    }
                 }
                 item("signout") {
                     OutlinedButton(onClick = auth::signOut, modifier = Modifier.fillMaxWidth()) { Text("Sign out (keeps everything on this phone)") }
@@ -171,8 +192,9 @@ fun LoginScreen(onBack: () -> Unit) {
         }
         item("privacy") {
             Text(
-                "Backed up: Reels/Shorts counts, watch time, limits and locks, schedules, challenges, study minutes and appearance. " +
-                    "Never uploaded: your Settings & Lock PIN. Your backup is readable only by your account.",
+                "Backed up, end-to-end encrypted on this phone before upload: Reels/Shorts counts, watch time, limits and locks, " +
+                    "schedules, challenges, study minutes and appearance. The server stores only ciphertext that needs your passphrase. " +
+                    "Never uploaded: your Settings & Lock PIN, your name, email or phone number.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MindColors.TextMuted,
             )
@@ -266,6 +288,7 @@ private fun SyncCard(sync: SyncStatus, busy: Boolean, onSync: () -> Unit) {
             Text(
                 when (sync) {
                     SyncStatus.Idle -> "Not synced yet on this phone"
+                    is SyncStatus.NeedsPassphrase -> "Locked: your passphrase is needed"
                     SyncStatus.Syncing -> "Merging this phone with your backup…"
                     is SyncStatus.Failed -> "Couldn't sync: ${sync.message}"
                     is SyncStatus.Done -> {
@@ -284,6 +307,120 @@ private fun SyncCard(sync: SyncStatus, busy: Boolean, onSync: () -> Unit) {
             Icon(Icons.Rounded.Sync, null)
             Spacer(Modifier.width(6.dp))
             Text("Sync now")
+        }
+    }
+}
+
+/**
+ * The end-to-end backup passphrase: created once (the server never sees it), entered once per
+ * phone. Kept in plain `remember` (not saved instance state) so it never lands in a saved Bundle.
+ */
+@Composable
+private fun PassphraseCard(
+    existing: Boolean,
+    busy: Boolean,
+    onCreate: (String, String) -> Unit,
+    onUnlock: (String) -> Unit,
+    onReset: (String, String) -> Unit,
+) {
+    var resetting by remember { mutableStateOf(false) }
+    var pass by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    val creating = !existing || resetting
+    MindCard {
+        SectionLabel(
+            when {
+                resetting -> "Start a new backup"
+                existing -> "Unlock your backup"
+                else -> "Protect your backup"
+            },
+        )
+        Row(verticalAlignment = Alignment.Top) {
+            Icon(Icons.Rounded.Lock, null, tint = MindColors.Accent)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                when {
+                    resetting -> "Your old backup can't be opened without its passphrase, by anyone. This replaces it with a new, " +
+                        "empty one under a new passphrase and uploads this phone's progress."
+                    existing -> "Your backup is end-to-end encrypted. Enter the passphrase you created to restore it on this phone."
+                    else -> "Choose a passphrase. Your progress is encrypted with it on this phone, so the server only stores " +
+                        "data nobody else can read. Write it down: if you lose it, the backup can't be recovered."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MindColors.TextSecondary,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        val transform = if (visible) VisualTransformation.None else PasswordVisualTransformation()
+        val keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+        OutlinedTextField(
+            value = pass,
+            onValueChange = { pass = it.take(200) },
+            label = { Text(if (creating) "New passphrase" else "Passphrase") },
+            singleLine = true,
+            visualTransformation = transform,
+            keyboardOptions = keyboard,
+            trailingIcon = {
+                IconButton(onClick = { visible = !visible }) {
+                    Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (visible) "Hide" else "Show")
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (creating) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = confirm,
+                onValueChange = { confirm = it.take(200) },
+                label = { Text("Type it again") },
+                singleLine = true,
+                visualTransformation = transform,
+                keyboardOptions = keyboard,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val hint = pass.takeIf { it.isNotEmpty() }?.let(Passphrases::problem)
+            Text(
+                hint ?: "At least ${Passphrases.MIN_LENGTH} characters. A few unrelated words work well.",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (hint != null) MindColors.Caution else MindColors.TextMuted,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            TextButton(onClick = {
+                val code = Passphrases.generate()
+                pass = code
+                confirm = code
+                visible = true
+            }) { Text("Suggest a strong one") }
+        }
+        Spacer(Modifier.height(6.dp))
+        Button(
+            onClick = {
+                when {
+                    resetting -> onReset(pass, confirm)
+                    existing -> onUnlock(pass)
+                    else -> onCreate(pass, confirm)
+                }
+            },
+            enabled = !busy && pass.isNotBlank() && (!creating || confirm.isNotBlank()),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MindColors.OnAmber)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                when {
+                    resetting -> "Replace backup"
+                    existing -> "Unlock and sync"
+                    else -> "Encrypt and back up"
+                },
+            )
+        }
+        if (existing) {
+            TextButton(onClick = { resetting = !resetting; pass = ""; confirm = "" }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (resetting) "I remember it after all" else "Forgot it? Start a new backup")
+            }
         }
     }
 }

@@ -46,6 +46,9 @@ android {
             // installing over earlier builds signed the same way.
             isMinifyEnabled = true
             isShrinkResources = true
+            // Phones only: SQLCipher's native library is ~5 MB per ABI, and x86 builds only serve
+            // emulators (the debug APK keeps every ABI).
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -116,6 +119,9 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.room.runtime)
+    // SQLCipher: the Room database is AES-256 encrypted at rest (key wrapped by Android Keystore).
+    implementation(libs.sqlcipher)
+    implementation(libs.androidx.sqlite)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 

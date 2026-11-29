@@ -62,6 +62,12 @@ sealed interface SyncStatus {
     data object Syncing : SyncStatus
     data class Done(val at: Long, val result: SyncResult) : SyncStatus
     data class Failed(val message: String) : SyncStatus
+
+    /**
+     * The backup is end-to-end encrypted and this phone doesn't hold its key yet: enter the
+     * passphrase ([existing] backup) or create one (no backup yet).
+     */
+    data class NeedsPassphrase(val existing: Boolean) : SyncStatus
 }
 
 /**
@@ -73,6 +79,7 @@ class AuthManager(
     private val backend: AuthBackend,
     private val profiles: UserRepository,
     private val sync: CloudSyncService,
+    private val vault: BackupVault = BackupVault.None,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow<AuthState>(initialState())
@@ -133,9 +140,37 @@ class AuthManager(
         _state.value = try {
             val result = sync.sync(current.user.uid)
             current.copy(sync = SyncStatus.Done(clock(), result))
+        } catch (e: NeedsPassphraseException) {
+            current.copy(sync = SyncStatus.NeedsPassphrase(e.existing))
         } catch (e: Exception) {
-            current.copy(sync = SyncStatus.Failed(e.message ?: "Sync failed"))
+            current.copy(sync = SyncStatus.Failed(AuthErrors.readable(e)))
         }
+    }
+
+    /** First backup from this account: sets the passphrase that encrypts it, then syncs. */
+    suspend fun createBackup(passphrase: String, confirm: String) = attempt {
+        val uid = user?.uid ?: fail("Sign in first")
+        if (Passphrases.normalize(passphrase) != Passphrases.normalize(confirm)) fail("The two passphrases don't match")
+        vault.create(uid, passphrase)
+        syncNow()
+    }
+
+    /** A new phone (or after signing in again): unlocks the existing backup, then syncs. */
+    suspend fun unlockBackup(passphrase: String) = attempt {
+        val uid = user?.uid ?: fail("Sign in first")
+        vault.unlock(uid, passphrase)
+        syncNow()
+    }
+
+    /**
+     * Forgotten passphrase: the old backup can't be decrypted by anyone, so it is replaced by a
+     * new one under [passphrase], filled from this phone's data.
+     */
+    suspend fun resetBackup(passphrase: String, confirm: String) = attempt {
+        val uid = user?.uid ?: fail("Sign in first")
+        if (Passphrases.normalize(passphrase) != Passphrases.normalize(confirm)) fail("The two passphrases don't match")
+        vault.reset(uid, passphrase)
+        syncNow()
     }
 
     private var lastAutoSync = 0L
@@ -143,7 +178,7 @@ class AuthManager(
     /** Background sync (app start, leaving the app): signed in only, at most every [minIntervalMs]. */
     suspend fun syncIfDue(minIntervalMs: Long = 15 * 60_000L) {
         val current = state.value as? AuthState.SignedIn ?: return
-        if (current.sync is SyncStatus.Syncing) return
+        if (current.sync is SyncStatus.Syncing || current.sync is SyncStatus.NeedsPassphrase) return
         val now = clock()
         if (now - lastAutoSync < minIntervalMs) return
         lastAutoSync = now
@@ -152,6 +187,8 @@ class AuthManager(
 
     /** Signs out of the account; everything stays on this phone. */
     fun signOut() {
+        // The backup key stays only while signed in; signing in again asks for the passphrase.
+        user?.uid?.let(vault::forget)
         backend.signOut()
         _error.value = null
         _state.value = AuthState.SignedOut
@@ -195,15 +232,22 @@ object PhoneNumbers {
 
 /** Turns provider errors into something a person can act on. */
 object AuthErrors {
+    const val WRONG_CODE = "That code isn't right. Check the SMS and try again."
+    const val ALREADY_LINKED = "That sign-in is already linked to another MindPill account."
+    const val TOO_MANY = "Too many attempts. Wait a little and try again."
+    const val OFFLINE = "No connection. Check your internet and try again."
+    const val NO_GOOGLE_ACCOUNT = "No Google account was chosen."
+
     fun readable(e: Exception): String {
-        val name = e.javaClass.simpleName
+        if (e is UserFacingException) return e.message.orEmpty()
+        // Firebase errors are already translated by type (FirebaseBackends.firebaseError); the
+        // message checks below are a fallback that works with obfuscated class names too.
         val msg = e.message.orEmpty()
         return when {
-            name.contains("InvalidCredentials") || msg.contains("invalid verification code", true) -> "That code isn't right. Check the SMS and try again."
-            name.contains("UserCollision") || msg.contains("already", true) -> "That sign-in is already linked to another MindPill account."
-            name.contains("TooManyRequests") || msg.contains("blocked", true) -> "Too many attempts. Wait a little and try again."
-            name.contains("Network") || msg.contains("network", true) -> "No connection. Check your internet and try again."
-            name.contains("NoCredential") || name.contains("GetCredentialCancellation") -> "No Google account was chosen."
+            msg.contains("invalid verification code", true) -> WRONG_CODE
+            msg.contains("already", true) -> ALREADY_LINKED
+            msg.contains("blocked", true) || msg.contains("too many", true) -> TOO_MANY
+            msg.contains("network", true) -> OFFLINE
             else -> msg.ifBlank { "Something went wrong. Please try again." }
         }
     }

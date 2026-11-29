@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -23,7 +24,15 @@ object GoogleAuthHelper {
         return if (id == 0) null else context.getString(id).takeIf { it.isNotBlank() }
     }
 
-    suspend fun idToken(activity: Activity): String {
+    suspend fun idToken(activity: Activity): String = try {
+        requestIdToken(activity)
+    } catch (e: GetCredentialCancellationException) {
+        throw UserFacingException(AuthErrors.NO_GOOGLE_ACCOUNT)
+    } catch (e: NoCredentialException) {
+        throw UserFacingException(AuthErrors.NO_GOOGLE_ACCOUNT)
+    }
+
+    private suspend fun requestIdToken(activity: Activity): String {
         val clientId = webClientId(activity) ?: throw IllegalStateException("Google Sign-In isn't set up in this build")
         val manager = CredentialManager.create(activity)
         val quick = GetGoogleIdOption.Builder()

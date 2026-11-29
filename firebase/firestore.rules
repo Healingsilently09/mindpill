@@ -1,13 +1,35 @@
 rules_version = '2';
 
-// MindPill accounts: each signed-in user can read and write only their own profile and backup.
+// MindPill accounts: each signed-in user can read and write only their own documents.
+// The backup is end-to-end encrypted on the phone: these documents hold only ciphertext,
+// a salt and a key check, never readable progress, settings or personal details.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      function owner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
 
-      match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
+      // Profile: linked sign-in methods and timestamps only.
+      allow read, delete: if owner();
+      allow create, update: if owner()
+        && request.resource.data.keys().hasOnly(['providers', 'createdAt', 'updatedAt']);
+
+      // Backup header (salt, iterations, key check, generation, chunk count).
+      match /backup/meta {
+        allow read, delete: if owner();
+        allow create, update: if owner()
+          && request.resource.data.keys().hasOnly(['format', 'kdf', 'iterations', 'salt', 'check', 'gen', 'chunks', 'updatedAt', 'upload'])
+          && request.resource.data.salt is bytes
+          && request.resource.data.check is bytes;
+      }
+
+      // Ciphertext slices, each under Firestore's 1 MiB document limit.
+      match /backup_chunks/{chunk} {
+        allow read, delete: if owner();
+        allow create, update: if owner()
+          && request.resource.data.keys().hasOnly(['gen', 'upload', 'data'])
+          && request.resource.data.data is bytes;
       }
     }
   }

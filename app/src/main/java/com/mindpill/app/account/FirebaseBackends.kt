@@ -5,6 +5,10 @@ import android.content.Context
 import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -12,15 +16,11 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.firestore.Blob
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
-import com.mindpill.app.domain.sync.ChallengeRecord
-import com.mindpill.app.domain.sync.ReelRecord
-import com.mindpill.app.domain.sync.ScheduleRecord
-import com.mindpill.app.domain.sync.SyncDelta
-import com.mindpill.app.domain.sync.SyncSnapshot
-import com.mindpill.app.domain.sync.WatchRecord
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -30,8 +30,20 @@ import kotlin.coroutines.resumeWithException
 internal suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
     addOnCompleteListener { task ->
         val e = task.exception
-        if (e != null) cont.resumeWithException(e) else if (task.isCanceled) cont.cancel() else cont.resume(task.result)
+        if (e != null) cont.resumeWithException(firebaseError(e)) else if (task.isCanceled) cont.cancel() else cont.resume(task.result)
     }
+}
+
+/**
+ * Firebase failures as readable messages, matched by type (class names are obfuscated in the
+ * release build, so they can't be matched by name).
+ */
+internal fun firebaseError(e: Exception): Exception = when (e) {
+    is FirebaseAuthInvalidCredentialsException -> UserFacingException(AuthErrors.WRONG_CODE)
+    is FirebaseAuthUserCollisionException -> UserFacingException(AuthErrors.ALREADY_LINKED)
+    is FirebaseTooManyRequestsException -> UserFacingException(AuthErrors.TOO_MANY)
+    is FirebaseNetworkException -> UserFacingException(AuthErrors.OFFLINE)
+    else -> e
 }
 
 /** True when this build carries a Firebase project (google-services.json was present at build time). */
@@ -56,7 +68,7 @@ class FirebaseAuthBackend(private val context: Context) : AuthBackend {
             }
 
             override fun onVerificationFailed(e: FirebaseException) {
-                if (cont.isActive) cont.resumeWithException(e)
+                if (cont.isActive) cont.resumeWithException(firebaseError(e))
             }
 
             override fun onCodeSent(verificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
@@ -112,6 +124,11 @@ class FirebaseAuthBackend(private val context: Context) : AuthBackend {
 
 // ---- Profiles --------------------------------------------------------------------------------
 
+/**
+ * The account's profile document holds no personal data: only which sign-in methods are linked
+ * and when. Name, email and phone number stay with Firebase Authentication (needed to sign in)
+ * and on this phone; they are never copied into the database.
+ */
 class FirestoreUserRepository : UserRepository {
     private fun doc(uid: String) = FirebaseFirestore.getInstance().collection("users").document(uid)
 
@@ -119,12 +136,13 @@ class FirestoreUserRepository : UserRepository {
         val profile = profileFor(user, load(user.uid), now)
         doc(user.uid).set(
             mapOf(
-                "displayName" to profile.displayName,
-                "email" to profile.email,
-                "phone" to profile.phone,
                 "providers" to profile.providers.map { it.name },
                 "createdAt" to profile.createdAt,
                 "updatedAt" to profile.updatedAt,
+                // Removes the personal fields an earlier version wrote.
+                "displayName" to FieldValue.delete(),
+                "email" to FieldValue.delete(),
+                "phone" to FieldValue.delete(),
             ),
             SetOptions.merge(),
         ).awaitResult()
@@ -135,9 +153,9 @@ class FirestoreUserRepository : UserRepository {
         if (!snap.exists()) return null
         return UserProfile(
             uid = uid,
-            displayName = snap.getString("displayName"),
-            email = snap.getString("email"),
-            phone = snap.getString("phone"),
+            displayName = null,
+            email = null,
+            phone = null,
             providers = (snap.get("providers") as? List<*>).orEmpty().mapNotNull { p -> Provider.entries.firstOrNull { it.name == p } }.toSet(),
             createdAt = snap.getLong("createdAt") ?: 0L,
             updatedAt = snap.getLong("updatedAt") ?: 0L,
@@ -145,89 +163,87 @@ class FirestoreUserRepository : UserRepository {
     }
 }
 
-// ---- Cloud backup ----------------------------------------------------------------------------
+// ---- End-to-end encrypted backup -------------------------------------------------------------
 
 /**
- * Layout (all under users/{uid}, readable and writable only by that user, see
- * firebase/firestore.rules):
- *  - days/{utcDay}: reels ["ts|PLATFORM", …] and watch ["start|ms|PLATFORM|KIND", …], one
- *    document per day so none grows large; new entries are added with arrayUnion (idempotent);
- *  - backup/meta: schedules, challenge runs, the study log and settings (small, rewritten whole).
- * The optional Settings & Lock PIN is never uploaded.
+ * Ciphertext storage for [EncryptedCloudStore]. Layout (only the signed-in user can read or write
+ * their own documents, see firebase/firestore.rules):
+ *  - users/{uid}/backup/meta: format, kdf iterations, salt, key check, generation, chunk count;
+ *  - users/{uid}/backup_chunks/{generation}_{upload}_{index}: one AES-256-GCM ciphertext slice each.
+ * New chunks are written first (under a random upload id, so two phones never overwrite each
+ * other's), then the meta document is swapped in a transaction that checks no other phone
+ * uploaded in between; older generations' chunks are deleted afterwards.
  */
-class FirestoreCloudStore : CloudStore {
+class FirestoreBackupRemote : BackupRemote {
     private fun user(uid: String) = FirebaseFirestore.getInstance().collection("users").document(uid)
+    private fun metaDoc(uid: String) = user(uid).collection("backup").document("meta")
+    private fun chunkDoc(uid: String, generation: Long, upload: String, index: Int) =
+        user(uid).collection("backup_chunks").document("${generation}_${upload}_$index")
 
-    override suspend fun load(uid: String): SyncSnapshot? {
-        val meta = user(uid).collection("backup").document("meta").get().awaitResult()
-        val days = user(uid).collection("days").get().awaitResult()
-        if (!meta.exists() && days.isEmpty) return null
-        val reels = HashSet<ReelRecord>()
-        val watch = HashSet<WatchRecord>()
-        for (d in days.documents) {
-            (d.get("reels") as? List<*>).orEmpty().forEach { (it as? String)?.let(ReelRecord::decode)?.let(reels::add) }
-            (d.get("watch") as? List<*>).orEmpty().forEach { (it as? String)?.let(WatchRecord::decode)?.let(watch::add) }
-        }
-        return SyncSnapshot(
-            reels = reels,
-            watch = watch,
-            schedules = (meta.get("schedules") as? List<*>).orEmpty().mapNotNull { decodeSchedule(it) }.toSet(),
-            challenges = (meta.get("challenges") as? List<*>).orEmpty().mapNotNull { decodeChallenge(it) }.toSet(),
-            study = (meta.get("study") as? Map<*, *>).orEmpty().mapNotNull { (k, v) ->
-                val day = (k as? String)?.toLongOrNull() ?: return@mapNotNull null
-                day to (v as? List<*>).orEmpty().mapNotNull { (it as? Number)?.toInt() }
-            }.toMap(),
-            settings = (meta.get("settings") as? Map<*, *>).orEmpty().mapNotNull { (k, v) -> (k as? String)?.let { key -> (v as? String)?.let { key to it } } }.toMap(),
-            settingsUpdatedAt = meta.getLong("settingsUpdatedAt") ?: 0L,
-        )
+    override suspend fun meta(uid: String): BackupMeta? = metaDoc(uid).get().awaitResult().toMeta()
+
+    override suspend fun chunks(uid: String, meta: BackupMeta): List<ByteArray> = (0 until meta.chunks).map { i ->
+        val snap = chunkDoc(uid, meta.generation, meta.upload, i).get().awaitResult()
+        snap.getBlob("data")?.toBytes() ?: throw IllegalStateException("The cloud backup is incomplete, so it wasn't used")
     }
 
-    override suspend fun save(uid: String, delta: SyncDelta, merged: SyncSnapshot) {
+    override suspend fun commit(uid: String, expectedGeneration: Long?, meta: BackupMeta, chunks: List<ByteArray>): Boolean {
         val db = FirebaseFirestore.getInstance()
-        val writes = ArrayList<Pair<String, Map<String, Any>>>()
-        delta.reels.groupBy { utcDay(it.timestamp) }.forEach { (day, list) ->
-            writes += day.toString() to mapOf("reels" to FieldValue.arrayUnion(*list.map { it.encode() }.toTypedArray()))
-        }
-        delta.watch.groupBy { utcDay(it.start) }.forEach { (day, list) ->
-            writes += day.toString() to mapOf("watch" to FieldValue.arrayUnion(*list.map { it.encode() }.toTypedArray()))
-        }
-        // Firestore batches hold up to 500 writes.
-        writes.chunked(450).forEach { chunk ->
+        val upload = com.mindpill.app.security.Hex.encode(com.mindpill.app.security.Crypto.randomBytes(8))
+        // Each chunk is up to 700 KiB, so a few per batch keeps every commit under 10 MiB.
+        chunks.withIndex().chunked(8).forEach { group ->
             val batch = db.batch()
-            chunk.forEach { (day, data) -> batch.set(user(uid).collection("days").document(day), data, SetOptions.merge()) }
+            group.forEach { (i, bytes) ->
+                batch.set(chunkDoc(uid, meta.generation, upload, i), mapOf("gen" to meta.generation, "upload" to upload, "data" to Blob.fromBytes(bytes)))
+            }
             batch.commit().awaitResult()
         }
-        user(uid).collection("backup").document("meta").set(
-            mapOf(
-                "schedules" to merged.schedules.map { mapOf("name" to it.name, "start" to it.startMinute, "end" to it.endMinute, "days" to it.daysMask, "enabled" to it.enabled) },
-                "challenges" to merged.challenges.map { mapOf("id" to it.challengeId, "start" to it.startEpochDay, "status" to it.status, "ended" to it.endedEpochDay) },
-                "study" to merged.study.mapKeys { it.key.toString() },
-                "settings" to merged.settings,
-                "settingsUpdatedAt" to merged.settingsUpdatedAt,
-            ),
-        ).awaitResult()
+        val swapped = db.runTransaction { tx ->
+            val current = tx.get(metaDoc(uid)).toMeta()
+            if (current?.generation != expectedGeneration) return@runTransaction false
+            tx.set(
+                metaDoc(uid),
+                mapOf(
+                    "format" to meta.format,
+                    "kdf" to "PBKDF2-HMAC-SHA256",
+                    "iterations" to meta.iterations,
+                    "salt" to Blob.fromBytes(meta.salt),
+                    "check" to Blob.fromBytes(meta.check),
+                    "gen" to meta.generation,
+                    "chunks" to meta.chunks,
+                    "updatedAt" to meta.updatedAt,
+                    "upload" to upload,
+                ),
+            )
+            true
+        }.awaitResult()
+        // Best effort: remove chunks nothing points to any more: older generations once this upload
+        // is current, or this upload's own chunks if another phone won the race.
+        runCatching {
+            val stale = user(uid).collection("backup_chunks").get().awaitResult().documents.filter { doc ->
+                if (swapped) (doc.getLong("gen") ?: -1) < meta.generation else doc.getString("upload") == upload
+            }
+            stale.chunked(400).forEach { group ->
+                val batch = db.batch()
+                group.forEach { batch.delete(it.reference) }
+                batch.commit().awaitResult()
+            }
+        }
+        return swapped == true
     }
 
-    private fun utcDay(ms: Long) = Math.floorDiv(ms, 86_400_000L)
-
-    private fun decodeSchedule(raw: Any?): ScheduleRecord? {
-        val m = raw as? Map<*, *> ?: return null
-        return ScheduleRecord(
-            name = m["name"] as? String ?: return null,
-            startMinute = (m["start"] as? Number)?.toInt() ?: return null,
-            endMinute = (m["end"] as? Number)?.toInt() ?: return null,
-            daysMask = (m["days"] as? Number)?.toInt() ?: return null,
-            enabled = m["enabled"] as? Boolean ?: true,
-        )
-    }
-
-    private fun decodeChallenge(raw: Any?): ChallengeRecord? {
-        val m = raw as? Map<*, *> ?: return null
-        return ChallengeRecord(
-            challengeId = m["id"] as? String ?: return null,
-            startEpochDay = (m["start"] as? Number)?.toLong() ?: return null,
-            status = m["status"] as? String ?: return null,
-            endedEpochDay = (m["ended"] as? Number)?.toLong(),
+    private fun DocumentSnapshot.toMeta(): BackupMeta? {
+        if (!exists()) return null
+        val format = getLong("format")?.toInt() ?: return null // a plaintext layout from before encryption
+        return BackupMeta(
+            format = format,
+            iterations = getLong("iterations")?.toInt() ?: return null,
+            salt = getBlob("salt")?.toBytes() ?: return null,
+            check = getBlob("check")?.toBytes() ?: return null,
+            generation = getLong("gen") ?: return null,
+            chunks = getLong("chunks")?.toInt() ?: 0,
+            updatedAt = getLong("updatedAt") ?: 0L,
+            upload = getString("upload").orEmpty(),
         )
     }
 }

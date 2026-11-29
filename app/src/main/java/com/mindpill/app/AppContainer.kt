@@ -33,13 +33,19 @@ class AppContainer(context: Context) {
      * the build it reports NotConfigured and everything keeps working on the phone only.
      */
     val auth: com.mindpill.app.account.AuthManager by lazy {
+        // The backup is end-to-end encrypted: Firestore only ever receives ciphertext.
+        val backup = com.mindpill.app.account.EncryptedCloudStore(
+            remote = com.mindpill.app.account.FirestoreBackupRemote(),
+            keys = com.mindpill.app.security.KeystoreBackupKeys(context.applicationContext),
+        )
         com.mindpill.app.account.AuthManager(
             backend = com.mindpill.app.account.FirebaseAuthBackend(context.applicationContext),
             profiles = com.mindpill.app.account.FirestoreUserRepository(),
             sync = com.mindpill.app.account.CloudSyncService(
                 com.mindpill.app.account.RoomLocalStore(context.applicationContext, settings),
-                com.mindpill.app.account.FirestoreCloudStore(),
+                backup,
             ),
+            vault = backup,
         )
     }
 }

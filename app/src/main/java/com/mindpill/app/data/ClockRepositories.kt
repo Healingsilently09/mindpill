@@ -8,7 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.mindpill.app.security.SecurePreferences
 import com.mindpill.app.data.db.AlarmDao
 import com.mindpill.app.data.db.AlarmEntity
 import com.mindpill.app.domain.clock.AlarmGesture
@@ -107,7 +107,8 @@ data class ClockPrefs(
     val customTimers: List<CustomTimer> = emptyList(),
 )
 
-private val Context.clockStore: DataStore<Preferences> by preferencesDataStore(name = "mindpill_clock")
+/** Encrypted at rest with the Keystore master key (see SecurePreferences). */
+private val Context.clockStore: DataStore<Preferences> get() = SecurePreferences.get(this, "mindpill_clock")
 
 class ClockSettingsRepository(context: Context) {
     private val store = context.applicationContext.clockStore

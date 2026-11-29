@@ -1,5 +1,6 @@
 package com.mindpill.app.service
 
+import com.mindpill.app.security.SecureFile
 import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -153,7 +154,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         // Pick up the swipe memory from before a restart (process death, reboot, service toggled):
         // reels seen moments ago still don't count again.
         scope.launch {
-            val saved = withContext(Dispatchers.IO) { runCatching { memoryFile.takeIf { it.exists() }?.readText() }.getOrNull() }
+            val saved = withContext(Dispatchers.IO) { runCatching { memoryFile.readText() }.getOrNull() }
             if (saved != null) swipeCounter.restore(saved, System.currentTimeMillis())
         }
         val filter = IntentFilter().apply {
@@ -409,7 +410,8 @@ class MindPillAccessibilityService : AccessibilityService() {
     // ---- Swipe memory across restarts --------------------------------------------------------
 
     private var saveJob: Job? = null
-    private val memoryFile by lazy { java.io.File(noBackupFilesDir, "swipe_memory.txt") }
+    /** Sealed with the Keystore master key: which cards were seen never sits on disk in the clear. */
+    private val memoryFile by lazy { SecureFile(this, "swipe_memory.txt") }
 
     /** Saves the swipe memory a moment after activity settles (one small write, off the main thread). */
     private fun saveSwipeMemorySoon() {

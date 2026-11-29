@@ -1,5 +1,6 @@
 package com.mindpill.app.audio
 
+import com.mindpill.app.security.SecureFile
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,7 +8,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -182,7 +182,9 @@ object CalmAudio {
         set(_state.value.copy(sleepEndsAt = SleepTimer.endsAt(System.currentTimeMillis(), minutes)))
     }
 
-    private var prefs: SharedPreferences? = null
+    /** The chosen mix, sealed with the Keystore master key (older plain SharedPreferences moved in once). */
+    private var mixFile: SecureFile? = null
+    private val saver = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     /** Every change goes through here; the chosen mix and volumes are saved (playback isn't resumed). */
     private fun set(next: CalmState) {
@@ -190,12 +192,13 @@ object CalmAudio {
         _state.value = next
         // Volumes ride along with the next sound or play/pause change (a slider drag is many updates).
         if (next.tone != before.tone || next.nature != before.nature || next.playing != before.playing) {
-            prefs?.edit()
-                ?.putString(KEY_TONE, next.tone?.name)
-                ?.putString(KEY_NATURE, next.nature?.name)
-                ?.putFloat(KEY_TONE_VOLUME, next.toneVolume)
-                ?.putFloat(KEY_NATURE_VOLUME, next.natureVolume)
-                ?.apply()
+            val text = listOf(
+                "$KEY_TONE=${next.tone?.name.orEmpty()}",
+                "$KEY_NATURE=${next.nature?.name.orEmpty()}",
+                "$KEY_TONE_VOLUME=${next.toneVolume}",
+                "$KEY_NATURE_VOLUME=${next.natureVolume}",
+            ).joinToString("\n")
+            mixFile?.let { f -> saver.execute { runCatching { f.writeText(text) } } }
         }
     }
 
@@ -204,16 +207,30 @@ object CalmAudio {
      * silently until you press Play. Called once from Application.onCreate.
      */
     fun restore(context: Context) {
-        val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).also { prefs = it }
+        val app = context.applicationContext
+        val file = SecureFile(app, "calm_mix.bin").also { mixFile = it }
+        val saved: Map<String, String> = runCatching { file.readText() }.getOrNull()
+            ?.lines()?.mapNotNull { line -> line.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()
+            ?: legacyMix(app)
         fun sound(key: String, layer: SoundLayer) =
-            p.getString(key, null)?.let { runCatching { Soundscape.valueOf(it) }.getOrNull() }?.takeIf { it.layer == layer }
+            saved[key]?.let { runCatching { Soundscape.valueOf(it) }.getOrNull() }?.takeIf { it.layer == layer }
         val d = CalmState()
         _state.value = d.copy(
             tone = sound(KEY_TONE, SoundLayer.TONE),
             nature = sound(KEY_NATURE, SoundLayer.NATURE),
-            toneVolume = p.getFloat(KEY_TONE_VOLUME, d.toneVolume).coerceIn(0f, 1f),
-            natureVolume = p.getFloat(KEY_NATURE_VOLUME, d.natureVolume).coerceIn(0f, 1f),
+            toneVolume = (saved[KEY_TONE_VOLUME]?.toFloatOrNull() ?: d.toneVolume).coerceIn(0f, 1f),
+            natureVolume = (saved[KEY_NATURE_VOLUME]?.toFloatOrNull() ?: d.natureVolume).coerceIn(0f, 1f),
         )
+    }
+
+    /** Reads (then deletes) the plain SharedPreferences an older MindPill used for the mix. */
+    private fun legacyMix(app: Context): Map<String, String> {
+        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (p.all.isEmpty()) return emptyMap()
+        val out = p.all.mapValues { it.value?.toString().orEmpty() }
+        p.edit().clear().commit()
+        app.deleteSharedPreferences(PREFS)
+        return out
     }
 
     private const val PREFS = "calm_mix"

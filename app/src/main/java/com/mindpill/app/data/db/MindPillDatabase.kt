@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.mindpill.app.security.DatabaseKey
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [ReelEventEntity::class, WatchSegmentEntity::class, ScheduleEntity::class, ChallengeRunEntity::class, AlarmEntity::class],
@@ -20,6 +22,8 @@ abstract class MindPillDatabase : RoomDatabase() {
     abstract fun alarmDao(): AlarmDao
 
     companion object {
+        private const val NAME = "mindpill.db"
+
         @Volatile private var instance: MindPillDatabase? = null
 
         /** v2: watch segments record whether time was short-form (Reels/Shorts) or long-form video. */
@@ -37,7 +41,9 @@ abstract class MindPillDatabase : RoomDatabase() {
         }
 
         fun get(context: Context): MindPillDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, MindPillDatabase::class.java, "mindpill.db")
+            instance ?: Room.databaseBuilder(context.applicationContext, MindPillDatabase::class.java, NAME)
+                // SQLCipher: AES-256 on every page, key wrapped by Android Keystore (DatabaseKey).
+                .openHelperFactory(SupportOpenHelperFactory(DatabaseKey.passphraseFor(context, NAME)))
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
                 .also { instance = it }
