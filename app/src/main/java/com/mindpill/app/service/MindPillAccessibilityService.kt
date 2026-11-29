@@ -24,6 +24,7 @@ import com.mindpill.app.domain.LongVideoDetector
 import com.mindpill.app.domain.LongVideoPolicy
 import com.mindpill.app.domain.Platform
 import com.mindpill.app.domain.ReelCardClassifier
+import com.mindpill.app.domain.VideoGate
 import com.mindpill.app.domain.ReelFingerprint
 import com.mindpill.app.domain.Schedule
 import com.mindpill.app.domain.ShieldMatcher
@@ -202,7 +203,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                 // feeds are smaller lists and never count.
                 val fromPager = SurfaceIds.isReelPager(platform, viewId) ||
                     (surface == platform && (className.contains("ViewPager") || className.contains("RecyclerView")) &&
-                        source != null && fillsScreen(source))
+                        source != null && !isHorizontal(event) && fillsScreen(source) && !isNestedList(source))
                 if (!fromPager) {
                     source?.recycleCompat()
                     requestSurfaceCheck(platform)
@@ -226,9 +227,11 @@ class MindPillAccessibilityService : AccessibilityService() {
                 } finally {
                     source.recycleCompat()
                 }
-                // Ads keep their place in the feed (so the steps around them stay right) but never count.
+                // Ads and photo posts keep their place in the feed (so the steps around them stay
+                // right) but never count: only a card with a video player is a reel you watched.
                 val ad = ReelCardClassifier.isAd(card.all)
-                if (swipeCounter.onScroll(platform, from, to, now, ReelFingerprint.of(card.content), countable = !ad)) {
+                val video = videoGate.isVideo(platform, card.hasVideo)
+                if (swipeCounter.onScroll(platform, from, to, now, ReelFingerprint.of(card.content), countable = !ad && video)) {
                     onReelCounted(platform, now)
                 }
                 saveSwipeMemorySoon()
@@ -246,8 +249,34 @@ class MindPillAccessibilityService : AccessibilityService() {
         handler.postDelayed(surfaceCheck, if (since >= SURFACE_CHECK_MS) 0 else SURFACE_CHECK_MS - since)
     }
 
+    /**
+     * The root of [pkg]'s own app window. Not simply the active window: while a heads-up
+     * notification, the notification shade or a system dialog is on top, the active window belongs
+     * to System UI, and checking that one made counting stall until it went away.
+     */
+    private fun appRoot(pkg: String): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        if (active != null) {
+            if (active.packageName?.toString() == pkg) return active
+            active.recycleCompat()
+        }
+        val list = runCatching { windows }.getOrNull().orEmpty()
+        var found: AccessibilityNodeInfo? = null
+        for (w in list) {
+            if (found == null && w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                val r = runCatching { w.root }.getOrNull()
+                if (r != null && r.packageName?.toString() == pkg) found = r else r?.recycleCompat()
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                @Suppress("DEPRECATION")
+                w.recycle()
+            }
+        }
+        return found
+    }
+
     private fun isReelSurfaceVisible(platform: Platform): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = appRoot(platform.packageName) ?: return false
         return try {
             root.packageName?.toString() == platform.packageName &&
                 SurfaceIds.containerIds(platform).any { id ->
@@ -278,7 +307,35 @@ class MindPillAccessibilityService : AccessibilityService() {
      * Texts of the reel card currently on screen (creator, caption, audio), from the pager's most
      * visible child. Bounded (a few dozen nodes, once per settled swipe); every node is recycled.
      */
-    private class CardTexts(val content: List<String>, val all: List<String>)
+    private class CardTexts(val content: List<String>, val all: List<String>, val hasVideo: Boolean)
+
+    private val videoGate = VideoGate()
+
+    /** Reels and Shorts page vertically; a sideways scroll is a carousel or a tab strip. */
+    private fun isHorizontal(event: AccessibilityEvent): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && event.scrollDeltaX != 0 && event.scrollDeltaY == 0
+
+    /**
+     * A list *inside* a reel card (a full-screen photo carousel, a list in a card), recognised by a
+     * Reels/Shorts pager further up the tree. Swiping through it is not moving to another reel.
+     */
+    private fun isNestedList(node: AccessibilityNodeInfo): Boolean {
+        var parent = node.parent
+        var depth = 0
+        try {
+            while (parent != null && depth < MAX_PARENT_DEPTH) {
+                val id = parent.viewIdResourceName
+                if (SurfaceIds.isReelPager(Platform.INSTAGRAM, id) || SurfaceIds.isReelPager(Platform.YOUTUBE, id)) return true
+                val up = parent.parent
+                parent.recycleCompat()
+                parent = up
+                depth++
+            }
+            return false
+        } finally {
+            parent?.recycleCompat()
+        }
+    }
 
     private fun fillsScreen(node: AccessibilityNodeInfo): Boolean {
         val bounds = Rect()
@@ -303,22 +360,25 @@ class MindPillAccessibilityService : AccessibilityService() {
                 child.recycleCompat()
             }
         }
-        val root = card ?: return CardTexts(emptyList(), emptyList())
+        val root = card ?: return CardTexts(emptyList(), emptyList(), hasVideo = false)
         val out = ArrayList<String>(8)
         val all = ArrayList<String>(12)
+        var hasVideo = false
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
         try {
-            while (queue.isNotEmpty() && visited < MAX_CARD_NODES && out.size < 8) {
+            // Texts come from the first few dozen nodes; the search for a video surface may go deeper.
+            while (queue.isNotEmpty() && visited < MAX_VIDEO_SEARCH_NODES && !(hasVideo && (out.size >= 8 || visited >= MAX_CARD_NODES))) {
                 val node = queue.poll() ?: break
                 visited++
                 try {
                     val cls = node.className?.toString().orEmpty()
-                    val text = (node.text ?: node.contentDescription)?.toString()
+                    if (!hasVideo && ReelCardClassifier.isVideoSurface(cls, node.viewIdResourceName)) hasVideo = true
+                    val text = if (visited <= MAX_CARD_NODES) (node.text ?: node.contentDescription)?.toString() else null
                     if (text != null) {
                         all.add(text) // everything, buttons included, for spotting ads
-                        if (!cls.contains("Button") && text.lowercase() !in GENERIC_LABELS) out.add(text)
+                        if (!cls.contains("Button") && text.lowercase() !in GENERIC_LABELS && out.size < 8) out.add(text)
                     }
                     for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
                 } finally {
@@ -328,7 +388,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         } finally {
             while (queue.isNotEmpty()) queue.poll()?.recycleCompat()
         }
-        return CardTexts(out, all)
+        return CardTexts(out, all, hasVideo)
     }
 
     // ---- Swipe memory across restarts --------------------------------------------------------
@@ -357,7 +417,7 @@ class MindPillAccessibilityService : AccessibilityService() {
 
     /** True when YouTube's regular player is on screen and expanded (watch page or fullscreen). */
     private fun isLongVideoVisible(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = appRoot(Platform.YOUTUBE.packageName) ?: return false
         return try {
             if (root.packageName?.toString() != Platform.YOUTUBE.packageName) return false
             val screenWidth = resources.displayMetrics.widthPixels
@@ -612,6 +672,8 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val BLOCK_QUIET_MS = 2_500L
         const val MAX_NODES = 400
         const val MAX_CARD_NODES = 40
+        const val MAX_VIDEO_SEARCH_NODES = 140
+        const val MAX_PARENT_DEPTH = 8
         const val SAVE_DELAY_MS = 1_500L
         /** Windows that open over an app without leaving it. */
         val SYSTEM_SHEETS = setOf(

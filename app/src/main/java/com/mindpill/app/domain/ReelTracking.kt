@@ -251,6 +251,17 @@ object ReelCardClassifier {
         t in adLabels || adPrefixes.any { t.startsWith(it) }
     }
 
+    private val videoClasses = listOf("TextureView", "SurfaceView", "VideoView", "PlayerView", "ExoPlayer")
+    private val videoIds = listOf("video", "player", "clips_media", "reel_watch")
+
+    /** A node that renders video (the player surface of a reel or short). */
+    fun isVideoSurface(className: String?, viewId: String?): Boolean {
+        val cls = className.orEmpty()
+        if (videoClasses.any { cls.contains(it) }) return true
+        val id = viewId?.substringAfter(":id/")?.lowercase() ?: return false
+        return videoIds.any { id.contains(it) }
+    }
+
     /**
      * True when a scrolled list looks like the full-screen Reels/Shorts pager rather than a
      * comment sheet, share row, profile grid or home feed: it must fill most of the screen.
@@ -295,5 +306,24 @@ class WatchTimeTracker(
         val p = activePlatform ?: return null
         val duration = (now - since).coerceIn(0, maxSegmentMs)
         return if (duration > 0) WatchSegment(since, duration, p, kind) else null
+    }
+}
+
+/**
+ * Decides whether a settled card counts as a video reel. Photo posts mixed into a feed have no
+ * player surface, so they are skipped. But player surfaces aren't always visible to accessibility
+ * (it differs between app versions), so a missing player only means "not a video" once this app
+ * has recently shown players on most of its cards; otherwise every card counts as before. That way
+ * an app update that hides the player can never freeze the count.
+ */
+class VideoGate(private val window: Int = 12, private val minShare: Float = 0.5f, private val minSamples: Int = 4) {
+    private val recent = HashMap<Platform, ArrayDeque<Boolean>>()
+
+    fun isVideo(platform: Platform, hasVideoSurface: Boolean): Boolean {
+        val history = recent.getOrPut(platform) { ArrayDeque() }
+        val trusted = history.size >= minSamples && history.count { it } >= history.size * minShare
+        history.addLast(hasVideoSurface)
+        while (history.size > window) history.removeFirst()
+        return hasVideoSurface || !trusted
     }
 }

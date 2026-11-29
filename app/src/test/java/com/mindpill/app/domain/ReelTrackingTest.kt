@@ -287,4 +287,49 @@ class ReelTrackingTest {
         assertTrue(later.onScroll(Platform.YOUTUBE, 2, 2, 701_000))
         SwipeCounter().restore("garbage\nINSTAGRAM\u0002x", 0) // must not throw
     }
+
+    @Test fun `rewinding 6 to 7 to 6 to 7 counts 7 once and steps stay reversible`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        c.onScroll(yt, 5, 5, 0)
+        assertTrue(c.onScroll(yt, 6, 6, 1_000))
+        assertTrue(c.onScroll(yt, 7, 7, 2_000))
+        var t = 3_000L
+        repeat(4) {
+            assertFalse(c.onScroll(yt, 6, 6, t)); t += 1_000   // step back
+            assertFalse(c.onScroll(yt, 7, 7, t)); t += 1_000   // step forward again: a rewatch
+        }
+        // Two back, two forward: still nothing new; the next one is.
+        assertFalse(c.onScroll(yt, 6, 6, t)); t += 1_000
+        assertFalse(c.onScroll(yt, 5, 5, t)); t += 1_000
+        assertFalse(c.onScroll(yt, 6, 6, t)); t += 1_000
+        assertFalse(c.onScroll(yt, 7, 7, t)); t += 1_000
+        assertTrue(c.onScroll(yt, 8, 8, t))
+    }
+
+    @Test fun `photo posts without a player are skipped once players are reliably seen`() {
+        val gate = VideoGate(window = 12, minShare = 0.5f, minSamples = 4)
+        val ig = Platform.INSTAGRAM
+        // Until players have been seen on most cards, a missing player is not trusted.
+        assertTrue(gate.isVideo(ig, false))
+        repeat(6) { assertTrue(gate.isVideo(ig, true)) }
+        assertFalse(gate.isVideo(ig, false))  // a photo post in a video feed
+        assertTrue(gate.isVideo(ig, true))
+    }
+
+    @Test fun `an app version that hides its player can never freeze counting`() {
+        val gate = VideoGate(window = 12, minShare = 0.5f, minSamples = 4)
+        val yt = Platform.YOUTUBE
+        repeat(6) { gate.isVideo(yt, true) }
+        // After an update no card shows a player any more: soon every card counts again.
+        val results = (1..12).map { gate.isVideo(yt, false) }
+        assertTrue(results.takeLast(4).all { it })
+    }
+
+    @Test fun `video surfaces are recognised by class or id`() {
+        assertTrue(ReelCardClassifier.isVideoSurface("android.view.TextureView", null))
+        assertTrue(ReelCardClassifier.isVideoSurface("android.widget.FrameLayout", "com.instagram.android:id/clips_media_component"))
+        assertTrue(ReelCardClassifier.isVideoSurface(null, "com.google.android.youtube:id/reel_watch_player"))
+        assertFalse(ReelCardClassifier.isVideoSurface("android.widget.ImageView", "com.instagram.android:id/carousel_image"))
+    }
 }

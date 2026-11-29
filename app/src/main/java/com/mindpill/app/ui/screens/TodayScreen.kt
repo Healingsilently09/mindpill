@@ -1,6 +1,15 @@
 package com.mindpill.app.ui.screens
 
 import androidx.compose.foundation.layout.*
+import com.mindpill.app.ui.TodayState
+import kotlinx.coroutines.launch
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
 import com.mindpill.app.widget.MindPillWidgetProvider
 import com.mindpill.app.data.settings.AppSettings
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -93,21 +102,7 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
             }
         }
 
-        // Three independent systems: Instagram Reels, YouTube Shorts (counts) and long videos (time).
-        item("feeds") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ListGap)) {
-                s.feeds.forEach { feed ->
-                    FeedCard(
-                        feed = feed,
-                        onLower = { applyLimit(feed.platform, feed.limit - 1) },
-                        onRaise = { applyLimit(feed.platform, feed.limit + 1) },
-                        onEdit = { editing = feed.platform },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
+        // Brain and streak first: one mood for the day, following whichever feed is closest to its limit.
         item("mood") { MindCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BrainMascot(mood, size = 88.dp)
@@ -121,6 +116,10 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
                 }
             }
         } }
+
+        // Instagram Reels and YouTube Shorts, one full card each: swipe between them (or tap a tab).
+        // Long videos stay a separate system further down.
+        item("feeds") { FeedPager(s, onLimit = applyLimit, onEdit = { editing = it }) }
 
         s.feeds.filter { it.decision.blocked }.forEach { feed ->
             item("locked-${feed.platform.name}") { LockedCard(feed) }
@@ -197,6 +196,61 @@ private fun LongVideoCard(long: LongVideoToday) {
     }
 }
 
+@Composable
+private fun FeedPager(s: TodayState, onLimit: (Platform, Int) -> Unit, onEdit: (Platform) -> Unit) {
+    val feeds = s.feeds
+    val pager = rememberPagerState { feeds.size }
+    val scope = rememberCoroutineScope()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Segmented tabs double as the page indicator; the pill follows the swipe.
+        Row(
+            Modifier.fillMaxWidth().glass(RoundedCornerShape(50)).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            feeds.forEachIndexed { i, feed ->
+                val selected = pager.currentPage == i
+                val brand = if (feed.platform == Platform.INSTAGRAM) MindColors.Instagram else MindColors.YouTube
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) brand.copy(alpha = 0.18f) else Color.Transparent)
+                        .clickable(role = Role.Tab, onClickLabel = "Show ${feed.platform.feedName}") {
+                            scope.launch { pager.animateScrollToPage(i, animationSpec = MindMotion.screen()) }
+                        }
+                        .semantics { this.selected = selected }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "${feed.platform.displayName} · ${feed.count}/${feed.limit}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) brand else MindColors.TextSecondary,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        HorizontalPager(
+            state = pager,
+            pageSpacing = ListGap,
+            beyondViewportPageCount = 1,
+            key = { feeds[it].platform.name },
+        ) { page ->
+            val feed = feeds[page]
+            FeedCard(
+                feed = feed,
+                onLower = { onLimit(feed.platform, feed.limit - 1) },
+                onRaise = { onLimit(feed.platform, feed.limit + 1) },
+                onEdit = { onEdit(feed.platform) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
 /**
  * One feed's day at a glance: its own ring, count, what's left of its own limit, and a −/+
  * adjuster (tap the limit for presets). Instagram and YouTube never share a number.
@@ -215,9 +269,9 @@ private fun FeedCard(feed: FeedToday, onLower: () -> Unit, onRaise: () -> Unit, 
                 maxLines = 1,
             )
             Spacer(Modifier.height(8.dp))
-            ProgressRing(fraction = feed.fraction, color = status.color(), size = 112.dp, stroke = 10.dp) {
+            ProgressRing(fraction = feed.fraction, color = status.color(), size = 168.dp, stroke = 14.dp) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${feed.count}", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = MindColors.TextPrimary)
+                    Text("${feed.count}", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = MindColors.TextPrimary)
                     Text("of ${feed.limit}", style = MaterialTheme.typography.bodySmall, color = MindColors.TextMuted)
                 }
             }

@@ -17,6 +17,8 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.content.res.ColorStateList
 import android.widget.TextView
 import com.mindpill.app.R
 import com.mindpill.app.domain.island.IslandPlacement
@@ -30,6 +32,9 @@ import com.mindpill.app.domain.island.ScreenBox
  * works on centre punch-holes, corner holes and notches alike), and below the Brain Pill if the
  * pill is parked where the capsule would be.
  *
+ * Expanded on Calm audio it adds Previous / Play-Pause / Next / Stop and a scrub bar over the
+ * nature loop (elapsed · position · length), driven by the same timeline the media session uses.
+ *
  * Compact: emoji, a short title and the countdown (or a playing indicator). Tap to expand into a
  * wider card with controls; tap again, tap outside, or wait a few seconds to collapse. Motion is
  * transform-only (scale on the content), never a window animation.
@@ -42,6 +47,14 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         fun onStop()
         fun onSecondaryAction()
         fun onOpenApp()
+        fun onPrevious() = Unit
+        fun onNext() = Unit
+
+        /** The user scrubbed the audio progress bar to [fraction] (0..1) of the loop. */
+        fun onSeek(fraction: Float) = Unit
+
+        /** Expanded or collapsed (the controller ticks the progress bar only while expanded). */
+        fun onExpandedChanged(expanded: Boolean) = Unit
     }
 
     data class Content(
@@ -53,6 +66,12 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         val secondaryEmoji: String? = null,
         val secondaryIcon: Int? = null,
         val secondaryLabel: String? = null,
+        /** Previous / Next track buttons (Calm audio). */
+        val trackButtons: Boolean = false,
+        /** Audio position 0..1 for the scrub bar, or null when there's no timeline. */
+        val progress: Float? = null,
+        val elapsed: String = "",
+        val total: String = "",
     )
 
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -70,22 +89,73 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         setOnClickListener { listener.onStop() }
     }
     private val secondaryButton = button()
+    private val previousButton = button().apply {
+        setImageResource(R.drawable.ic_island_prev)
+        contentDescription = "Previous sound"
+        setOnClickListener {
+            listener.onPrevious()
+            bumpCollapse()
+        }
+    }
+    private val nextButton = button().apply {
+        setImageResource(R.drawable.ic_island_next)
+        contentDescription = "Next sound"
+        setOnClickListener {
+            listener.onNext()
+            bumpCollapse()
+        }
+    }
     private val controls = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
         setPadding(dp(4f), 0, 0, 0)
+        addView(previousButton)
         addView(primaryButton)
+        addView(nextButton)
         addView(stopButton)
         addView(secondaryButton)
     }
 
-    private val capsule = LinearLayout(context).apply {
+    // Scrub bar (expanded, audio with a timeline): elapsed · bar · loop length.
+    private var userSeeking = false
+    private val elapsedView = text(11f, bold = false).apply { setTextColor(0xCCFFFFFF.toInt()) }
+    private val totalView = text(11f, bold = false).apply { setTextColor(0xCCFFFFFF.toInt()) }
+    private val seekBar: SeekBar = SeekBar(context).apply {
+        max = SEEK_STEPS
+        progressTintList = ColorStateList.valueOf(ACCENT)
+        progressBackgroundTintList = ColorStateList.valueOf(0x55FFFFFF)
+        thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        contentDescription = "Position in the sound"
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) = Unit
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                userSeeking = true
+                root.removeCallbacks(collapseLater)
+            }
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                userSeeking = false
+                listener.onSeek(bar.progress / SEEK_STEPS.toFloat())
+                bumpCollapse()
+            }
+        })
+    }
+    private val seekRow: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = dp(34f)
-        setPadding(dp(14f), dp(5f), dp(14f), dp(5f))
-        background = capsuleBackground()
+        visibility = View.GONE
+        minimumWidth = dp(260f)
+        setPadding(0, dp(2f), 0, dp(2f))
+        addView(elapsedView)
+        addView(seekBar)
+        addView(totalView)
+    }
+
+    private val topRow: LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(24f)
         addView(emojiView)
         addView(space(8f))
         addView(titleView)
@@ -94,6 +164,16 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         addView(space(6f))
         addView(secondaryView)
         addView(controls)
+    }
+
+    private val capsule: LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        minimumHeight = dp(34f)
+        setPadding(dp(14f), dp(5f), dp(14f), dp(5f))
+        background = capsuleBackground()
+        addView(topRow)
+        addView(seekRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setOnClickListener { toggle() }
         setOnLongClickListener {
             listener.onOpenApp()
@@ -101,7 +181,7 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         }
     }
 
-    private val root = object : android.widget.FrameLayout(context) {
+    private val root: android.widget.FrameLayout = object : android.widget.FrameLayout(context) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             if (ev.action == MotionEvent.ACTION_OUTSIDE) {
                 collapse()
@@ -232,6 +312,7 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         expanded = false
         params = null
         controls.visibility = View.GONE
+        seekRow.visibility = View.GONE
         runCatching { wm.removeView(root) }
     }
 
@@ -262,8 +343,20 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         } else {
             secondaryButton.visibility = View.GONE
         }
+        val track = if (c.trackButtons) View.VISIBLE else View.GONE
+        previousButton.visibility = track
+        nextButton.visibility = track
+        hasTimeline = c.progress != null
+        seekRow.visibility = if (expanded && hasTimeline) View.VISIBLE else View.GONE
+        if (c.progress != null && !userSeeking) {
+            seekBar.progress = (c.progress.coerceIn(0f, 1f) * SEEK_STEPS).toInt()
+            elapsedView.text = c.elapsed
+            totalView.text = c.total
+        }
         capsule.contentDescription = "${c.title}, ${c.detail}. Tap for controls"
     }
+
+    private var hasTimeline = false
 
     private fun toggle() = if (expanded) collapse() else expand()
 
@@ -271,9 +364,11 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         if (expanded) return
         expanded = true
         controls.visibility = View.VISIBLE
+        seekRow.visibility = if (hasTimeline) View.VISIBLE else View.GONE
         secondaryView.visibility = View.GONE
         pop()
         bumpCollapse()
+        listener.onExpandedChanged(true)
     }
 
     private fun collapse() {
@@ -281,9 +376,13 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
         expanded = false
         root.removeCallbacks(collapseLater)
         controls.visibility = View.GONE
+        seekRow.visibility = View.GONE
         if (secondaryView.text.isNotEmpty()) secondaryView.visibility = View.VISIBLE
         pop()
+        listener.onExpandedChanged(false)
     }
+
+    val isExpanded: Boolean get() = expanded
 
     private fun bumpCollapse() {
         root.removeCallbacks(collapseLater)
@@ -345,7 +444,8 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
     private companion object {
         const val ACCENT = 0xFFF3B768.toInt()
         const val AUTO_COLLAPSE_MS = 5_000L
-        const val EXPANDED_WIDTH_DP = 300f
-        const val EXPANDED_HEIGHT_DP = 46f
+        const val EXPANDED_WIDTH_DP = 330f
+        const val EXPANDED_HEIGHT_DP = 80f
+        const val SEEK_STEPS = 1000
     }
 }

@@ -30,12 +30,12 @@
 
 | Tab | What it does |
 | --- | --- |
-| **Today** | Two independent feed cards (Instagram Reels and YouTube Shorts), each with its own ring, "X left" and a −/+ limit adjuster; long-video (deep-dive) time against its own limit; animated Brain Mascot and streak badge; quick *Lock Reels & Shorts* toggle |
+| **Today** | Animated Brain Mascot and streak badge on top; below, a swipeable pager with one card per feed (Instagram Reels, YouTube Shorts), each with its own ring, "X left" and a −/+ limit adjuster, and tabs showing both counts; long-video (deep-dive) time against its own limit; quick *Lock Reels & Shorts* toggle |
 | **Blocks** | 24h "Your day" timeline with a **Now** marker and each feed's lock status; Night Lock (custom curfew), At My Limit (each feed locks at its own limit), Cooldown ("X reels every Y hours"), custom focus schedules, Strict Lock (30-second breathing countdown before anything can be switched off) |
 | **Battle** | Offline solo discipline challenges, milestone badges, a daily-goal streak tracker |
 | **Progress** | Daily/Weekly toggle, date switcher, hourly or daily bar chart, Instagram Reels and YouTube Shorts counts against their own limits, short-video and long-video time, Instagram vs YouTube breakdown, 7-day streak circles |
 | **Clock** | Smart Alarms (gentle volume, dismiss challenges), one-tap habit timers, world clock, all offline |
-| **Calm** | Two-layer mixer: 10 Solfeggio tones (174–963 Hz) and 4 binaural beats (40 Hz gamma, 10 Hz alpha, 6 Hz theta, 2 Hz delta) over 7 nature loops (Heavy Rain, Waterfall, Mountain Wind, Morning Birds, Ocean Waves, Night Crickets: real CC0 field recordings, plus Brown Noise), with a sleep timer. Sources: [`tools/soundscapes/SOURCES.md`](tools/soundscapes/SOURCES.md) |
+| **Calm** | Two-layer mixer: 10 Solfeggio tones (174–963 Hz) and 4 binaural beats (40 Hz gamma, 10 Hz alpha, 6 Hz theta, 2 Hz delta) over 7 nature loops (Heavy Rain, Waterfall, Mountain Wind, Morning Birds, Ocean Waves, Night Crickets: real CC0 field recordings, plus Brown Noise), with a sleep timer. Previous/Next steps through the sounds, and the 2-minute loop can be scrubbed from the system media controls or the Dynamic Island. Sources: [`tools/soundscapes/SOURCES.md`](tools/soundscapes/SOURCES.md) |
 | **Settings** | Appearance (System/Day/Night, Glass translucency slider from Clear to Frosted), separate Instagram Reels and YouTube Shorts limits, deep-dive limit, floating pill size, Dynamic Island mode (Native / Overlay / Off), mood preview, permission wizard, Uninstall Protection, optional PIN, 18+ Shield (custom keywords and domains, strict countdown lock) |
 
 The **Brain Mascot** changes mood with the share of a daily limit you've used, following whichever feed is closer to its own limit: Happy (under 50%), Focused (50–79%), Worried (80–99%), Dizzy (100% and over). Streaks and challenges use both limits combined as the daily goal.
@@ -45,15 +45,16 @@ The **Brain Mascot** changes mood with the share of a daily limit you've used, f
 - Each feed tracks your position in both directions, so scrolling back to rewatch (5 → 6 → 5 → 6) never adds to the count. Going back never lowers it either, so a limit can't be scrolled away.
 - The pagers' recycled positions can't freeze the count. Where the reel's creator and caption can be read, they confirm new vs. already-seen reels (kept only as one-way hashes).
 - **Ads** ("Sponsored", "Ad", advertiser buttons) keep their place in the feed but never count. Creator posts marked "Paid partnership" are still reels and do count.
-- Only the full-screen Reels/Shorts pager counts. Comment sheets, share rows, profile grids and home feeds don't, and notifications are never read.
+- Only the full-screen Reels/Shorts pager counts, and only cards with a video player. Comment sheets, share rows, profile grids, home feeds, sideways carousels and photo posts don't count, and notifications are never read. A missing player only counts as "not a video" once that app has recently shown players on most cards, so an app update can't freeze counting.
+- A heads-up notification or the notification shade over the feed doesn't stall counting: the feed is checked in Instagram's or YouTube's own window, not whichever window is on top.
 - Memory survives comment and share sheets and a restart of MindPill's service (it's saved to app storage), and resets when you leave Instagram or YouTube.
 
 **Dynamic Island** (Settings → Dynamic Island) shows running habit timers and Calm audio as a live activity, in exactly one place:
 
 | Mode | What you get |
 | --- | --- |
-| **System** (default on Android 16+) | The phone's own surfaces: Android 16 Live Updates for timers, a media session with Play/Pause/Stop (MediaStyle) for Calm, picked up by OEM islands such as Samsung's Now Bar, Xiaomi's HyperIsland, OPPO/OnePlus/Realme Fluid Cloud and vivo's Origin Island |
-| **Overlay** (default before Android 16) | MindPill's own capsule at the top centre, placed below the status bar and any camera cutout (with extra padding, and the cutout read from several sources because OEMs report it differently) and clear of the Brain Pill; tap to expand Play/Pause/Stop. Notifications stay plain so the phone's own island never shows the same thing twice |
+| **System** (default on Android 16+) | The phone's own surfaces: Android 16 Live Updates for timers, and for Calm a full media session with MediaStyle (title, MindPill artwork, playing/paused state, a seekable progress bar, Play/Pause, Previous/Next, Stop), drawn natively by system media controls and OEM islands such as Samsung's Now Bar, Xiaomi's HyperIsland, OPPO/OnePlus/Realme Fluid Cloud and vivo's Origin Island |
+| **Overlay** (default before Android 16) | MindPill's own capsule at the top centre, placed below the status bar and any camera cutout (with extra padding, and the cutout read from several sources because OEMs report it differently) and clear of the Brain Pill; tap to expand Play/Pause/Stop, and for Calm also Previous/Next and a scrub bar. Notifications stay plain so the phone's own island never shows the same thing twice |
 | **Off** | Plain notifications only |
 
 ### Services

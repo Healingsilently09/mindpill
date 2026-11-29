@@ -17,6 +17,9 @@ import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.annotation.RawRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -42,7 +45,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -70,6 +77,19 @@ data class CalmState(
     /** "Rain + 432 Hz" style name of the current mix. */
     val title: String get() = listOfNotNull(nature?.label, tone?.label).joinToString(" + ").ifEmpty { "Focus & Calm" }
     val emoji: String get() = nature?.emoji ?: tone?.emoji ?: "🎧"
+}
+
+/**
+ * Where playback is within the current loop. Published by the service only on changes (play,
+ * pause, seek, track change, loop wrap); readers extrapolate from [at] (elapsed realtime) while
+ * [playing], exactly like a MediaSession playback state, so nothing polls the player.
+ */
+data class TrackProgress(val positionMs: Long, val durationMs: Long, val at: Long, val playing: Boolean) {
+    fun positionAt(elapsedNow: Long): Long =
+        if (!playing || durationMs <= 0) positionMs
+        else (positionMs + (elapsedNow - at)).mod(durationMs)
+
+    fun fractionAt(elapsedNow: Long): Float = if (durationMs <= 0) 0f else positionAt(elapsedNow).toFloat() / durationMs
 }
 
 /** Controller the UI talks to; [CalmAudioService] reacts to [state] (event-driven, no polling). */
@@ -115,6 +135,47 @@ object CalmAudio {
 
     fun stop() {
         set(_state.value.copy(playing = false, paused = false, sleepEndsAt = null))
+    }
+
+    private val _progress = MutableStateFlow<TrackProgress?>(null)
+
+    /** Timeline of the nature loop (null for tones only, or when nothing plays). */
+    val progress: StateFlow<TrackProgress?> = _progress.asStateFlow()
+
+    internal fun publishProgress(p: TrackProgress?) {
+        _progress.value = p
+    }
+
+    private val _seeks = MutableSharedFlow<Long>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    internal val seeks: SharedFlow<Long> = _seeks.asSharedFlow()
+
+    /** Scrub within the current nature loop. */
+    fun seekTo(positionMs: Long) {
+        _seeks.tryEmit(positionMs.coerceAtLeast(0))
+    }
+
+    /**
+     * Next / previous "track": steps through the nature sounds (the layer with a timeline), or the
+     * tones when only a tone is playing. Keeps the other layer and starts playing.
+     */
+    fun next(context: Context) = step(context, +1)
+
+    fun previous(context: Context) = step(context, -1)
+
+    private fun step(context: Context, by: Int) {
+        val s = _state.value
+        val next = if (s.nature != null || s.tone == null) {
+            s.copy(nature = Soundscape.nature.cycle(s.nature, by))
+        } else {
+            s.copy(tone = Soundscape.tones.cycle(s.tone, by))
+        }
+        set(next.copy(playing = true, paused = false))
+        startService(context)
+    }
+
+    private fun List<Soundscape>.cycle(from: Soundscape?, by: Int): Soundscape {
+        val i = indexOf(from)
+        return if (i < 0) first() else this[(i + by).mod(size)]
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -200,7 +261,14 @@ interface LayerPlayer {
     val volume: Float
     fun start()
     fun setVolume(v: Float)
+    fun pause()
+    fun resume()
     fun release()
+
+    /** Position within the loop, or null when the layer has no timeline (tones). */
+    val positionMs: Long? get() = null
+    val durationMs: Long? get() = null
+    fun seekTo(ms: Long) = Unit
 }
 
 /** A short stepped fade (a few dozen volume changes, then it stops). */
@@ -252,6 +320,14 @@ class LoopPlayer(pcm: Pcm) : LayerPlayer {
         track.setVolume(v)
     }
 
+    override fun pause() {
+        runCatching { track.pause() }
+    }
+
+    override fun resume() {
+        runCatching { track.play() }
+    }
+
     override fun release() {
         runCatching { track.stop() }
         track.release()
@@ -271,6 +347,24 @@ class NatureLoopPlayer private constructor(
 ) : LayerPlayer {
     private var next: MediaPlayer? = null
     private var released = false
+
+    /** Called each time the loop wraps round (the timeline restarts at 0). */
+    var onLoop: (() -> Unit)? = null
+
+    override val positionMs: Long? get() = runCatching { current.currentPosition.toLong() }.getOrNull()
+    override val durationMs: Long? get() = runCatching { current.duration.toLong() }.getOrNull()?.takeIf { it > 0 }
+
+    override fun seekTo(ms: Long) {
+        runCatching { current.seekTo(ms.coerceIn(0, (durationMs ?: 0) - 1).toInt()) }
+    }
+
+    override fun pause() {
+        runCatching { if (current.isPlaying) current.pause() }
+    }
+
+    override fun resume() {
+        runCatching { if (!current.isPlaying) current.start() }
+    }
 
     override var volume: Float = 0f
         private set
@@ -308,6 +402,7 @@ class NatureLoopPlayer private constructor(
                 current = prepared
                 next = null
                 queueNext()
+                onLoop?.invoke()
             }
         }
         upcoming.prepareAsync()
@@ -357,7 +452,16 @@ class NatureLoopPlayer private constructor(
     }
 }
 
-/** Plays the current mix while it is playing; otherwise it does not exist. */
+/**
+ * Plays the current mix. It exists while something plays or is paused (so the system media
+ * controls and capsules keep showing the paused state with a Play button) and stops itself on
+ * Stop, when the mix is emptied, or after [PAUSED_TIMEOUT_MS] paused.
+ *
+ * In the System island mode it runs a full [MediaSessionCompat]: title and MindPill branding art,
+ * playing/paused state with the loop position (so system capsules can draw and scrub a progress
+ * bar), and Play/Pause, Previous/Next, Seek and Stop. Overlay/Off keep a plain notification so the
+ * phone's own island never duplicates MindPill's capsule.
+ */
 class CalmAudioService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val tones = ToneBank()
@@ -366,9 +470,12 @@ class CalmAudioService : Service() {
     private var naturePlayer: LayerPlayer? = null
     private var natureSound: Soundscape? = null
     private var focusRequest: AudioFocusRequest? = null
+    private var pausedByFocus = false
     private var sleepJob: Job? = null
+    private var pausedStopJob: Job? = null
     private var session: MediaSessionCompat? = null
     private var sleepScheduledFor: Long? = null
+    private var art: Bitmap? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -383,14 +490,13 @@ class CalmAudioService : Service() {
             return
         }
         scope.launch { CalmAudio.state.collectLatest { apply(it) } }
-        // Switching island mode while playing swaps the media session / notification style live.
+        scope.launch { CalmAudio.seeks.collect(::seek) }
+        // Switching island mode swaps the media session / notification style live.
         scope.launch {
             DynamicIsland.mode.drop(1).collect {
                 val s = CalmAudio.state.value
-                if (s.playing) {
-                    syncSession(s)
-                    runCatching { NotificationManagerCompat.from(this@CalmAudioService).notify(NOTIFICATION_ID, build(s)) }
-                }
+                syncSession(s)
+                notifyNow(s)
             }
         }
     }
@@ -399,15 +505,33 @@ class CalmAudioService : Service() {
         when (intent?.action) {
             ACTION_STOP -> CalmAudio.stop()
             ACTION_PAUSE -> CalmAudio.pause()
+            ACTION_PLAY -> CalmAudio.play(this)
+            ACTION_NEXT -> CalmAudio.next(this)
+            ACTION_PREVIOUS -> CalmAudio.previous(this)
         }
         return START_NOT_STICKY
     }
 
     private suspend fun apply(s: CalmState) {
-        if (!s.playing || !s.hasSound) {
+        if (!s.hasSound || (!s.playing && !s.paused)) {
             shutDown()
             return
         }
+        if (s.paused) {
+            listOfNotNull(tonePlayer, naturePlayer).forEach { it.pause() }
+            scheduleSleep(null)
+            publishProgress(playing = false)
+            syncSession(s)
+            notifyNow(s)
+            pausedStopJob?.cancel()
+            pausedStopJob = scope.launch {
+                delay(PAUSED_TIMEOUT_MS)
+                CalmAudio.stop()
+            }
+            return
+        }
+        pausedStopJob?.cancel()
+        pausedByFocus = false
         requestFocus()
         // Also reload when a previous load was interrupted (sound recorded but no player yet).
         if (s.tone != toneSound || (s.tone != null && tonePlayer == null)) {
@@ -415,18 +539,44 @@ class CalmAudioService : Service() {
             toneSound = s.tone
             s.tone?.let { tonePlayer = startLayer(it, s.toneVolume) }
         } else {
+            tonePlayer?.resume()
             tonePlayer?.setVolume(s.toneVolume)
         }
         if (s.nature != natureSound || (s.nature != null && naturePlayer == null)) {
             swap(naturePlayer) { naturePlayer = null }
             natureSound = s.nature
-            s.nature?.let { naturePlayer = startLayer(it, s.natureVolume) }
+            s.nature?.let { sound ->
+                naturePlayer = startLayer(sound, s.natureVolume)?.also { player ->
+                    (player as? NatureLoopPlayer)?.onLoop = { publishProgress(playing = true) }
+                }
+            }
         } else {
+            naturePlayer?.resume()
             naturePlayer?.setVolume(s.natureVolume)
         }
         scheduleSleep(s.sleepEndsAt)
+        publishProgress(playing = true)
         syncSession(s)
-        runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, build(s)) }
+        notifyNow(s)
+    }
+
+    private fun seek(positionMs: Long) {
+        val player = naturePlayer ?: return
+        player.seekTo(positionMs)
+        val s = CalmAudio.state.value
+        publishProgress(playing = s.playing)
+        syncSession(s)
+    }
+
+    /** Current loop position for the island, media session and notification (no polling). */
+    private fun publishProgress(playing: Boolean) {
+        val p = naturePlayer
+        val duration = p?.durationMs
+        val position = p?.positionMs
+        CalmAudio.publishProgress(
+            if (duration == null || position == null) null
+            else TrackProgress(position, duration, SystemClock.elapsedRealtime(), playing),
+        )
     }
 
     private suspend fun startLayer(sound: Soundscape, volume: Float): LayerPlayer? {
@@ -475,8 +625,22 @@ class CalmAudioService : Service() {
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setOnAudioFocusChangeListener { change ->
-                // A call, alarm or other media takes over: pause rather than talk over it.
-                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) CalmAudio.pause()
+                when (change) {
+                    // A call or alarm takes over for a moment: pause, and resume when it's done.
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (CalmAudio.state.value.playing) {
+                        pausedByFocus = true
+                        CalmAudio.pause()
+                    }
+                    // Other media took over for good: pause rather than talk over it.
+                    AudioManager.AUDIOFOCUS_LOSS -> {
+                        pausedByFocus = false
+                        CalmAudio.pause()
+                    }
+                    AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus) {
+                        pausedByFocus = false
+                        CalmAudio.play(this)
+                    }
+                }
             }
             .build()
         getSystemService(AudioManager::class.java)?.requestAudioFocus(request)
@@ -486,6 +650,7 @@ class CalmAudioService : Service() {
     private fun shutDown() {
         sleepJob?.cancel()
         sleepJob = null
+        pausedStopJob?.cancel()
         sleepScheduledFor = null
         listOfNotNull(tonePlayer, naturePlayer).forEach { runCatching { it.release() } }
         tonePlayer = null
@@ -494,6 +659,7 @@ class CalmAudioService : Service() {
         natureSound = null
         focusRequest?.let { getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
         focusRequest = null
+        CalmAudio.publishProgress(null)
         releaseSession()
         tones.clear()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -502,42 +668,62 @@ class CalmAudioService : Service() {
 
     override fun onDestroy() {
         releaseSession()
+        CalmAudio.publishProgress(null)
         listOfNotNull(tonePlayer, naturePlayer).forEach { runCatching { it.release() } }
         focusRequest?.let { getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
         scope.cancel()
         super.onDestroy()
     }
 
-    /**
-     * A media session exists only in Native island mode and only while playing: title, state and
-     * Play/Pause/Stop for the lock screen, the system media player and OEM islands.
-     */
+    // ---- Media session ---------------------------------------------------------------------
+
     private fun syncSession(s: CalmState) {
-        if (DynamicIsland.mode.value != IslandMode.NATIVE || !s.playing) {
+        val live = s.hasSound && (s.playing || s.paused)
+        if (DynamicIsland.mode.value != IslandMode.NATIVE || !live) {
             releaseSession()
             return
         }
-        val ms = session ?: MediaSessionCompat(this, "MindPillCalm").also { created ->
-            created.setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = CalmAudio.play(this@CalmAudioService)
-                override fun onPause() = CalmAudio.pause()
-                override fun onStop() = CalmAudio.stop()
-            })
-            session = created
-        }
+        val ms = session ?: createSession().also { session = it }
+        val progress = CalmAudio.progress.value
         ms.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, s.title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "MindPill · Focus & Calm")
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, s.title)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, BRAND)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, "$BRAND · Focus & Calm")
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "Focus & Calm")
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, progress?.durationMs ?: -1L)
+                .apply { brandArt()?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it); putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, it) } }
                 .build(),
         )
+        var actions = PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_PLAY or
+            PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_STOP or
+            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+        if (progress != null) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
         ms.setPlaybackState(
             PlaybackStateCompat.Builder()
-                .setActions(PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_STOP)
-                .setState(PlaybackStateCompat.STATE_PLAYING, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .setActions(actions)
+                .setState(
+                    if (s.playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                    progress?.positionMs ?: PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN,
+                    if (s.playing) 1f else 0f,
+                    progress?.at ?: SystemClock.elapsedRealtime(),
+                )
                 .build(),
         )
         ms.isActive = true
+    }
+
+    private fun createSession(): MediaSessionCompat = MediaSessionCompat(this, "MindPillCalm").also { created ->
+        created.setSessionActivity(openCalmIntent())
+        created.setCallback(object : MediaSessionCompat.Callback() {
+            override fun onPlay() = CalmAudio.play(this@CalmAudioService)
+            override fun onPause() = CalmAudio.pause()
+            override fun onStop() = CalmAudio.stop()
+            override fun onSkipToNext() = CalmAudio.next(this@CalmAudioService)
+            override fun onSkipToPrevious() = CalmAudio.previous(this@CalmAudioService)
+            override fun onSeekTo(pos: Long) = CalmAudio.seekTo(pos)
+        })
     }
 
     private fun releaseSession() {
@@ -547,6 +733,20 @@ class CalmAudioService : Service() {
         }
         session = null
     }
+
+    /** MindPill's brain on the app's dark brand colour: artwork for media controls and capsules. */
+    private fun brandArt(): Bitmap? = art ?: runCatching {
+        val size = 256
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(ContextCompat.getColor(this, R.color.obsidian))
+        ContextCompat.getDrawable(this, R.drawable.brain_happy)?.let { d ->
+            val inset = size / 8
+            d.setBounds(inset, inset, size - inset, size - inset)
+            d.draw(canvas)
+        }
+        bitmap
+    }.getOrNull().also { art = it }
 
     /** Older versions synthesised nature sounds on the device and cached them here. */
     private fun dropLegacyCache() {
@@ -563,49 +763,64 @@ class CalmAudioService : Service() {
         )
     }
 
+    private fun notifyNow(s: CalmState) {
+        runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, build(s)) }
+    }
+
+    private fun openCalmIntent(): PendingIntent = PendingIntent.getActivity(
+        this, 21,
+        Intent(this, MainActivity::class.java).putExtra(EXTRA_OPEN_CALM, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun action(code: Int, action: String): PendingIntent = PendingIntent.getService(
+        this, code, Intent(this, CalmAudioService::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     private fun build(s: CalmState): Notification {
-        val mix = listOfNotNull(s.tone?.label, s.nature?.label).joinToString(" + ").ifEmpty { "Focus & Calm" }
         val until = s.sleepEndsAt?.let { " · stops ${Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(TIME)}" }.orEmpty()
-        val open = PendingIntent.getActivity(
-            this, 21,
-            Intent(this, MainActivity::class.java).putExtra(EXTRA_OPEN_CALM, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val stop = PendingIntent.getService(
-            this, 22, Intent(this, CalmAudioService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val pause = PendingIntent.getService(
-            this, 23, Intent(this, CalmAudioService::class.java).setAction(ACTION_PAUSE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_brain)
-            .setContentTitle(mix)
-            .setContentText("Playing offline$until")
-            .setContentIntent(open)
-            .addAction(R.drawable.ic_island_pause, "Pause", pause)
-            .addAction(R.drawable.ic_island_stop, "Stop", stop)
-            .setOngoing(true)
+            .setContentTitle(s.title)
+            .setContentText(if (s.playing) "Playing offline$until" else "Paused")
+            .setSubText(BRAND)
+            .setContentIntent(openCalmIntent())
+            .setDeleteIntent(action(26, ACTION_STOP))
+            .addAction(R.drawable.ic_island_prev, "Previous", action(24, ACTION_PREVIOUS))
+            .apply {
+                if (s.playing) addAction(R.drawable.ic_island_pause, "Pause", action(23, ACTION_PAUSE))
+                else addAction(R.drawable.ic_island_play, "Play", action(27, ACTION_PLAY))
+            }
+            .addAction(R.drawable.ic_island_next, "Next", action(25, ACTION_NEXT))
+            .addAction(R.drawable.ic_island_stop, "Stop", action(22, ACTION_STOP))
+            .setOngoing(s.playing)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-        // Native island mode: a real media notification tied to the media session, which is what
-        // system media controls and OEM islands (Now Bar, HyperIsland, Fluid Cloud) surface.
+        // System island mode: a real media notification tied to the media session, which is what
+        // system media controls and OEM capsules (Now Bar, HyperIsland, Fluid Cloud, Origin
+        // Island) surface, with artwork, a seekable progress bar and the transport controls.
         // Overlay/Off: a plain notification, so no second island appears next to MindPill's.
         val token = session?.sessionToken
         if (token != null) {
-            builder.setStyle(MediaStyle().setMediaSession(token).setShowActionsInCompactView(0, 1))
+            builder.setLargeIcon(brandArt())
+            builder.setStyle(MediaStyle().setMediaSession(token).setShowActionsInCompactView(0, 1, 2))
         }
         return builder.build()
     }
 
     companion object {
         const val EXTRA_OPEN_CALM = "open_calm"
+        private const val BRAND = "MindPill"
         private const val ACTION_STOP = "com.mindpill.app.calm.STOP"
         private const val ACTION_PAUSE = "com.mindpill.app.calm.PAUSE"
+        private const val ACTION_PLAY = "com.mindpill.app.calm.PLAY"
+        private const val ACTION_NEXT = "com.mindpill.app.calm.NEXT"
+        private const val ACTION_PREVIOUS = "com.mindpill.app.calm.PREVIOUS"
         private const val CHANNEL_ID = "calm_audio"
         private const val NOTIFICATION_ID = 7_301
+        private const val PAUSED_TIMEOUT_MS = 15 * 60_000L
         private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.mindpill.app.LiveState
 import com.mindpill.app.MainActivity
 import com.mindpill.app.R
@@ -57,7 +58,7 @@ object DynamicIsland {
     private val tick = object : Runnable {
         override fun run() {
             render()
-            if (IslandPolicy.needsTicks(model)) handler.postDelayed(this, 1_000L - System.currentTimeMillis() % 1_000L)
+            if (shouldTick()) handler.postDelayed(this, 1_000L - System.currentTimeMillis() % 1_000L)
         }
     }
 
@@ -79,6 +80,8 @@ object DynamicIsland {
                 IslandPolicy.model(on, fg, timers, a)
             }.distinctUntilChanged().collect(::apply)
         }
+        // The audio timeline changed (play, pause, seek, new sound, loop wrap): redraw once.
+        scope.launch { CalmAudio.progress.collect { if (model != null) restartTicks() } }
         // Stay clear of the Reels/Shorts Brain Pill wherever it is parked.
         scope.launch {
             LiveState.pillBounds.collect { r ->
@@ -99,7 +102,20 @@ object DynamicIsland {
         w.avoid(pill)
         val content = contentFor(next)
         if (w.isShowing) w.update(content) else w.show(content)
-        if (IslandPolicy.needsTicks(next)) handler.post(tick)
+        if (shouldTick()) handler.post(tick)
+    }
+
+    /** A visible countdown, or the expanded scrub bar of playing audio: once a second, else never. */
+    private fun shouldTick(): Boolean {
+        val m = model ?: return false
+        if (IslandPolicy.needsTicks(m)) return true
+        val audio = m.primary as? IslandActivity.Audio ?: return false
+        return audio.playing && window?.isExpanded == true && CalmAudio.progress.value != null
+    }
+
+    private fun restartTicks() {
+        handler.removeCallbacks(tick)
+        if (shouldTick()) handler.post(tick) else render()
     }
 
     private fun render() {
@@ -121,13 +137,21 @@ object DynamicIsland {
                 secondaryIcon = secondaryAudio?.let { if (it.playing) R.drawable.ic_island_pause else R.drawable.ic_island_music },
                 secondaryLabel = secondaryAudio?.let { if (it.playing) "Pause ${it.title}" else "Play ${it.title}" },
             )
-            is IslandActivity.Audio -> DynamicIslandWindow.Content(
-                emoji = p.emoji,
-                title = p.title,
-                detail = if (p.playing) "♪ Playing" else "Paused",
-                primaryIcon = if (p.playing) R.drawable.ic_island_pause else R.drawable.ic_island_play,
-                primaryLabel = if (p.playing) "Pause ${p.title}" else "Play ${p.title}",
-            )
+            is IslandActivity.Audio -> {
+                val progress = CalmAudio.progress.value
+                val elapsedNow = SystemClock.elapsedRealtime()
+                DynamicIslandWindow.Content(
+                    emoji = p.emoji,
+                    title = p.title,
+                    detail = if (p.playing) "♪ Playing" else "Paused",
+                    primaryIcon = if (p.playing) R.drawable.ic_island_pause else R.drawable.ic_island_play,
+                    primaryLabel = if (p.playing) "Pause ${p.title}" else "Play ${p.title}",
+                    trackButtons = true,
+                    progress = progress?.fractionAt(elapsedNow),
+                    elapsed = progress?.let { clock(it.positionAt(elapsedNow)) }.orEmpty(),
+                    total = progress?.let { clock(it.durationMs) }.orEmpty(),
+                )
+            }
         }
     }
 
@@ -156,6 +180,17 @@ object DynamicIsland {
             (model?.secondary as? IslandActivity.Audio)?.let(::toggleAudio)
         }
 
+        override fun onPrevious() = CalmAudio.previous(app)
+
+        override fun onNext() = CalmAudio.next(app)
+
+        override fun onSeek(fraction: Float) {
+            val duration = CalmAudio.progress.value?.durationMs ?: return
+            CalmAudio.seekTo((duration * fraction).toLong())
+        }
+
+        override fun onExpandedChanged(expanded: Boolean) = restartTicks()
+
         override fun onOpenApp() {
             val calm = model?.primary is IslandActivity.Audio
             app.startActivity(
@@ -168,5 +203,10 @@ object DynamicIsland {
         private fun toggleAudio(a: IslandActivity.Audio) {
             if (a.playing) CalmAudio.pause() else CalmAudio.play(app)
         }
+    }
+
+    private fun clock(ms: Long): String {
+        val total = (ms.coerceAtLeast(0) / 1000)
+        return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
     }
 }
