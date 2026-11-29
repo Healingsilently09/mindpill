@@ -26,6 +26,7 @@ import com.mindpill.app.domain.LongVideoPolicy
 import com.mindpill.app.domain.Platform
 import com.mindpill.app.domain.ReelCardClassifier
 import com.mindpill.app.domain.VideoGate
+import com.mindpill.app.diagnostics.CountingLog
 import com.mindpill.app.domain.FrameBudget
 import kotlinx.coroutines.channels.Channel
 import com.mindpill.app.domain.ReelFingerprint
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.mindpill.app.widget.MindPillWidgetProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,7 +68,11 @@ import java.util.ArrayDeque
  */
 class MindPillAccessibilityService : AccessibilityService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** A failure in one job (a database hiccup, an app changing its views) never stops counting or crashes the service. */
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            CoroutineExceptionHandler { _, e -> CountingLog.add("error ${e.javaClass.simpleName}: ${e.message?.take(80)}") },
+    )
     private val handler = Handler(Looper.getMainLooper())
 
     /** One Shield scan at a time, off the main thread (node IPC and matching). */
@@ -232,14 +238,26 @@ class MindPillAccessibilityService : AccessibilityService() {
 
         // Untracked app. The only thing worth doing cheaply: notice we left a feed, and the app.
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isTransientPackage(pkg)) {
-            setSurface(null)
-            setLongVideo(false)
-            // Home or another app: the next visit is a new session (feeds reload and re-index).
-            // System sheets on top of the app (share chooser, permission prompts) are not an exit.
-            if (pkg !in SYSTEM_SHEETS) {
-                foregroundSocial?.let { counterOps.trySend(CounterOp.AppExit(it)) }
-                foregroundSocial = null
-                saveSwipeMemorySoon()
+            // Phones (Realme/OPPO/OnePlus, Xiaomi, Samsung...) put their own small windows on top:
+            // floating windows, side bars, popups, Google's sign-in sheet. Each sends this event,
+            // and treating it as "you left" reset the swipe memory between every Short, so after
+            // the first one nothing counted. You've only left if the app's own window is gone.
+            val social = foregroundSocial
+            if (social != null && stillOnScreen(social)) {
+                CountingLog.add("window $pkg over ${social.name}: not an exit")
+            } else {
+                setSurface(null)
+                setLongVideo(false)
+                // Home or another app: the next visit is a new session (feeds reload and re-index).
+                // System sheets on top of the app (share chooser, permission prompts) are not an exit.
+                if (pkg !in SYSTEM_SHEETS) {
+                    social?.let {
+                        CountingLog.add("left ${it.name} for $pkg")
+                        counterOps.trySend(CounterOp.AppExit(it))
+                    }
+                    foregroundSocial = null
+                    saveSwipeMemorySoon()
+                }
             }
         }
         if (settings.shieldEnabled) maybeScanShield(event, pkg, type)
@@ -260,6 +278,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                     (surface == platform && (className.contains("ViewPager") || className.contains("RecyclerView")) &&
                         source != null && !isHorizontal(event) && isFullScreenPager(source))
                 if (!fromPager) {
+                    if (surface == platform) CountingLog.add("${platform.name} scroll ignored: ${viewId?.substringAfter(":id/") ?: "-"} ${className.substringAfterLast('.')} ${event.fromIndex}->${event.toIndex}")
                     source?.recycleCompat()
                     requestSurfaceCheck(platform)
                     return
@@ -293,26 +312,40 @@ class MindPillAccessibilityService : AccessibilityService() {
     /** Applies [counterOps] in order; a settled card is read off the main thread first. */
     private suspend fun processCounterOps() {
         for (op in counterOps) {
-            when (op) {
-                is CounterOp.SurfaceLeft -> swipeCounter.onSurfaceLeft(op.platform, op.at)
-                is CounterOp.AppExit -> swipeCounter.onAppExit(op.platform)
-                is CounterOp.Scroll -> {
-                    val source = op.source
-                    if (source == null) {
-                        if (swipeCounter.onScroll(op.platform, op.from, op.to, op.at)) onReelCounted(op.platform, op.at)
-                    } else {
-                        val card = withContext(nodeDispatcher) {
-                            try {
-                                visibleCardTexts(source, cardBudget, platform = op.platform)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                // The app changed its views mid-read: count by position only.
-                                CardTexts(emptyList(), emptyList(), hasVideo = false)
-                            }
-                        }
-                        onSettled(op, source, card)
+            try {
+                applyCounterOp(op)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // One bad event never stops counting for the rest of the session.
+                CountingLog.add("op failed ${e.javaClass.simpleName}: ${e.message?.take(80)}")
+            }
+        }
+    }
+
+    private suspend fun applyCounterOp(op: CounterOp) {
+        when (op) {
+            is CounterOp.SurfaceLeft -> swipeCounter.onSurfaceLeft(op.platform, op.at)
+            is CounterOp.AppExit -> swipeCounter.onAppExit(op.platform).also { CountingLog.add("${op.platform.name} memory reset (left the app)") }
+            is CounterOp.Scroll -> {
+                val source = op.source
+                if (source == null) {
+                    if (swipeCounter.onScroll(op.platform, op.from, op.to, op.at)) {
+                        CountingLog.add("${op.platform.name} counted by position ${op.from}->${op.to}")
+                        onReelCounted(op.platform, op.at)
                     }
+                } else {
+                    val card = withContext(nodeDispatcher) {
+                        try {
+                            visibleCardTexts(source, cardBudget, platform = op.platform)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // The app changed its views mid-read: count by position only.
+                            CardTexts(emptyList(), emptyList(), hasVideo = false)
+                        }
+                    }
+                    onSettled(op, source, card)
                 }
             }
         }
@@ -327,14 +360,18 @@ class MindPillAccessibilityService : AccessibilityService() {
         if (waiting != null && (waiting.platform != platform || waiting.index != index)) resolvePending(superseded = true)
         // Ads keep their place in the feed (so the steps around them stay right) but never count.
         val ad = ReelCardClassifier.isAd(card.all)
-        val isNew = swipeCounter.onScroll(platform, settle.from, settle.to, settle.at, ReelFingerprint.of(card.content), countable = !ad)
+        val fingerprint = ReelFingerprint.of(card.content)
+        val isNew = swipeCounter.onScroll(platform, settle.from, settle.to, settle.at, fingerprint, countable = !ad)
+        CountingLog.add(
+            "${platform.name} settle $index new=$isNew text=${if (fingerprint != null) "yes" else "no"} ad=$ad player=${card.hasVideo}",
+        )
         saveSwipeMemorySoon()
         if (!isNew) {
             source.recycleCompat()
             return
         }
         // Photo posts never count either: only a card with a video player is a reel you watched.
-        when (videoGate.firstLook(platform, card.hasVideo)) {
+        when (videoGate.firstLook(platform, card.hasVideo).also { CountingLog.add("${platform.name} video: $it") }) {
             VideoGate.Verdict.RECHECK -> {
                 val p = Pending(++pendingIds, platform, index, settle.at, source)
                 pending = p
@@ -357,7 +394,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                 runCatching { p.source.refresh() && visibleCardTexts(p.source, cardBudget, videoOnly = true, platform = p.platform).hasVideo }.getOrDefault(false)
             }
             if (pending?.id != p.id) return@launch
-            when (videoGate.recheck(p.platform, hasVideo, last = attempt >= 2)) {
+            when (videoGate.recheck(p.platform, hasVideo, last = attempt >= 2).also { CountingLog.add("${p.platform.name} second look $attempt: $it") }) {
                 VideoGate.Verdict.VIDEO -> {
                     clearPending()
                     onReelCounted(p.platform, p.at)
@@ -416,12 +453,32 @@ class MindPillAccessibilityService : AccessibilityService() {
         return found
     }
 
+    /** Whether [platform]'s own app window is still on screen (under a popup or a floating window). */
+    private fun stillOnScreen(platform: Platform): Boolean {
+        val root = appRoot(platform.packageName) ?: return false
+        root.recycleCompat()
+        return true
+    }
+
+    /**
+     * Reels/Shorts are on screen: one of their player/pager views is visible *and fills the
+     * screen*. Just "visible" also matched the small Shorts shelf preview on YouTube's Home
+     * feed, so Home counted as Shorts (the pill showed there and Home scrolls were taken for
+     * swipes).
+     */
     private fun isReelSurfaceVisible(platform: Platform): Boolean {
         val root = appRoot(platform.packageName) ?: return false
+        val bounds = Rect()
+        val dm = resources.displayMetrics
         return try {
             root.packageName?.toString() == platform.packageName &&
                 SurfaceIds.containerIds(platform).any { id ->
-                    root.findAccessibilityNodeInfosByViewId(id).anyThenRecycle { it.isVisibleToUser }
+                    root.findAccessibilityNodeInfosByViewId(id).anyThenRecycle { node ->
+                        node.isVisibleToUser && run {
+                            node.getBoundsInScreen(bounds)
+                            ReelCardClassifier.isFullScreenPager(bounds.width(), bounds.height(), dm.widthPixels, dm.heightPixels)
+                        }
+                    }
                 }
         } finally {
             root.recycleCompat()
@@ -434,6 +491,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         // already saw count again when you come back.
         surface?.let { counterOps.trySend(CounterOp.SurfaceLeft(it, System.currentTimeMillis())) }
         saveSwipeMemorySoon()
+        CountingLog.add("surface ${surface?.name ?: "none"} -> ${platform?.name ?: "none"}")
         surface = platform
         watchTracker.update(platform, System.currentTimeMillis())?.let(::saveWatch)
         LiveState.activeSurface.value = platform
@@ -675,7 +733,8 @@ class MindPillAccessibilityService : AccessibilityService() {
      * quick run of swipes) and the home-screen widget is refreshed at most every few seconds.
      */
     private fun onReelCounted(platform: Platform, at: Long) {
-        LiveState.counts.counted(epochDayOf(at), platform)
+        val n = LiveState.counts.counted(epochDayOf(at), platform)
+        CountingLog.add("${platform.name} COUNTED -> $n")
         reelWrites.trySend(platform to at)
         enforceBlocks(platform)
     }

@@ -1,5 +1,6 @@
 package com.mindpill.app.ui
 
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.animation.core.tween
@@ -289,6 +290,12 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
             stack.clear()
             pager.scrollToPage(Tab.STUDY.ordinal)
         }
+    }
+
+    // Which screen is showing, for the per-screen smoothness numbers in Settings → Diagnostics.
+    LaunchedEffect(pager, stack) {
+        snapshotFlow { stack.lastOrNull()?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: Tab.entries[pager.settledPage].label }
+            .collect { com.mindpill.app.diagnostics.FrameStats.screen = it }
     }
 
     val transition = updateTransition(stack.toList(), label = "stack")

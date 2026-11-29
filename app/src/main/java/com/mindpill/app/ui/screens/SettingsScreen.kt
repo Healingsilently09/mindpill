@@ -2,6 +2,7 @@
 
 package com.mindpill.app.ui.screens
 
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import com.mindpill.app.appContainer
 import androidx.compose.foundation.clickable
@@ -350,7 +351,62 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit, onAccount: () ->
                 )
             }
         }
+        item("diagnostics") { DiagnosticsCard() }
     }
+}
+
+/**
+ * A report to send when counting or smoothness misbehaves: what the counter saw and decided
+ * (view ids, positions and verdicts, never any screen text) and how smoothly each screen drew.
+ * It stays on the phone until you copy it.
+ */
+@Composable
+private fun DiagnosticsCard() {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf(diagnosticsReport(context)) }
+    var copied by remember { mutableStateOf(false) }
+    MindCard(contentPadding = SettingsCardPadding) {
+        SectionLabel("Diagnostics")
+        Text(
+            "If Reels/Shorts don't count right or a screen stutters: use the app for a minute, come back here, tap Copy report and send it to whoever helps you. " +
+                "It has no captions, titles or other screen text.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MindColors.TextSecondary,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            report.lines().takeLast(14).joinToString("\n"),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp),
+            color = MindColors.TextSecondary,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = {
+                report = diagnosticsReport(context)
+                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("MindPill diagnostics", report))
+                copied = true
+            }) { Text(if (copied) "Copied" else "Copy report") }
+            TextButton(onClick = {
+                com.mindpill.app.diagnostics.CountingLog.clear()
+                com.mindpill.app.diagnostics.FrameStats.clear()
+                report = diagnosticsReport(context)
+                copied = false
+            }) { Text("Clear") }
+        }
+    }
+}
+
+private fun diagnosticsReport(context: android.content.Context): String {
+    val pkg = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+    val header = listOf(
+        "MindPill ${pkg?.versionName ?: "?"} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+        "Display ${"%.0f".format(com.mindpill.app.diagnostics.FrameStats.refreshHz)} Hz · counting service ${if (com.mindpill.app.LiveState.accessibilityConnected.value) "on" else "OFF"} · feed on screen: ${com.mindpill.app.LiveState.activeSurface.value?.name ?: "none"}",
+        "-- Smoothness per screen --",
+    )
+    val frames = com.mindpill.app.diagnostics.FrameStats.report().ifEmpty { listOf("(no frames yet)") }
+    val log = com.mindpill.app.diagnostics.CountingLog.snapshot().ifEmpty { listOf("(nothing counted yet: open Reels or Shorts and swipe)") }
+    return (header + frames + listOf("-- Counting log (newest last) --") + log).joinToString("\n")
 }
 
 @Composable
