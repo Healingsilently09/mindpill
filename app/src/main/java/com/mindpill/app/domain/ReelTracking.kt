@@ -119,6 +119,25 @@ class SwipeCounter(
         return stepCount(m, step, now, countable)
     }
 
+    /**
+     * A swipe on a pager that reports no item positions (YouTube's current Shorts player sends
+     * its scroll events from `reel_player_underlay` with -1/-1), called once the burst of events
+     * from one swipe has gone quiet. Identity comes from the Short now on screen ([fingerprint]:
+     * its channel and caption): a new one counts, the one already showing (a drag that snapped
+     * back) or one seen before (swiping back up) doesn't. Without a readable fingerprint it falls
+     * back to at most one count per [fallbackIntervalMs].
+     */
+    fun onIndexlessSwipe(platform: Platform, now: Long, fingerprint: String?, countable: Boolean = true): Boolean {
+        val m = memoryFor(platform, now)
+        dirty = true
+        val fp = fingerprint?.let(::key)?.takeUnless { it in m.ambiguous } ?: return countable && debounced(m, now, fallbackIntervalMs)
+        if (fp == m.lastFingerprint) return false // still the same Short
+        m.lastFingerprint = fp
+        val rewatch = fp in m.seen
+        m.seen[fp] = Unit
+        return !rewatch && countable && debounced(m, now, minIntervalMs)
+    }
+
     /** Position-only rule (no usable fingerprint). */
     private fun stepCount(m: Memory, step: Int, now: Long, countable: Boolean): Boolean = when {
         step == -1 -> {
@@ -240,6 +259,20 @@ object ReelFingerprint {
     }
 
     private val whitespace = Regex("""\s+""")
+
+    /**
+     * Identity of the Short / Reel on screen from the visible texts of the whole player (not one
+     * card): its channel handle ("@name") and its caption (the longest real text). Toolbar and
+     * button labels are short and the same on every Short, so they never decide it on their own.
+     * Null when neither is found.
+     */
+    fun ofPlayer(texts: List<String>): String? {
+        val clean = texts.map { it.trim() }.filter { it.isNotEmpty() && !countLike.matches(it) }
+        val handle = clean.firstOrNull { it.startsWith("@") && it.length in 3..60 && ' ' !in it }
+        val caption = clean.filter { !it.startsWith("@") && it.length >= 12 }.maxByOrNull { it.length }
+        if (handle == null && caption == null) return null
+        return listOfNotNull(handle, caption).joinToString("\u0001") { it.replace(whitespace, " ") }.lowercase()
+    }
 }
 
 /**

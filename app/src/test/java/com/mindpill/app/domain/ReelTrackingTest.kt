@@ -390,6 +390,32 @@ class ReelTrackingTest {
         assertEquals(0, c.current(day + 1, ig))           // and so are days
     }
 
+    @Test fun `shorts without positions count once per swipe and never on a swipe back`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        var t = 10_000L
+        fun short(handle: String, caption: String) = ReelFingerprint.ofPlayer(listOf("Shorts", "Subscribe", handle, caption, "2.5k", "Share", "Remix"))
+        val a = short("@AriesS8uL", "POV of Soul Fan #pubgmobile #bgmi")
+        val b = short("@MRB", "TRY NOT TO LAUGH wait for end")
+        val d = short("@Joker", "Joker maan hi nahi raha bhai")
+        assertTrue(c.onIndexlessSwipe(yt, t, a)); t += 5_000   // swipe to A
+        assertTrue(c.onIndexlessSwipe(yt, t, b)); t += 5_000   // swipe to B
+        assertFalse(c.onIndexlessSwipe(yt, t, b)); t += 5_000  // a drag that snapped back: still B
+        assertFalse(c.onIndexlessSwipe(yt, t, a)); t += 5_000  // swipe back up to A: a rewatch
+        assertFalse(c.onIndexlessSwipe(yt, t, b)); t += 5_000  // and down to B again
+        assertTrue(c.onIndexlessSwipe(yt, t, d)); t += 5_000   // a new one
+        // Nothing readable: at most one per swipe interval.
+        assertTrue(c.onIndexlessSwipe(yt, t, null))
+        assertFalse(c.onIndexlessSwipe(yt, t + 200, null))
+    }
+
+    @Test fun `a short is identified by its channel and caption, not toolbar labels`() {
+        val one = ReelFingerprint.ofPlayer(listOf("Shorts", "Search", "@AriesS8uL", "Subscribe", "POV of Soul Fan #pubgmobile", "59"))
+        val two = ReelFingerprint.ofPlayer(listOf("Shorts", "Search", "@AriesS8uL", "Subscribe", "Another day another clutch", "61"))
+        assertTrue(one != null && two != null && one != two)
+        assertNull(ReelFingerprint.ofPlayer(listOf("Shorts", "Search", "Subscribe", "Share", "2.5k")))
+    }
+
     @Test fun `video surfaces are recognised by class or id`() {
         assertTrue(ReelCardClassifier.isVideoSurface("android.view.TextureView", null))
         assertTrue(ReelCardClassifier.isVideoSurface("android.widget.FrameLayout", "com.instagram.android:id/clips_media_component"))

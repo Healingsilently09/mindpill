@@ -103,6 +103,8 @@ class MindPillAccessibilityService : AccessibilityService() {
         class Scroll(val platform: Platform, val from: Int, val to: Int, val at: Long, val source: AccessibilityNodeInfo?) : CounterOp
         class SurfaceLeft(val platform: Platform, val at: Long) : CounterOp
         class AppExit(val platform: Platform) : CounterOp
+        /** A position-less swipe finished (its burst of scroll events went quiet). */
+        class IndexlessSwipe(val platform: Platform, val at: Long) : CounterOp
     }
 
     /** A new reel whose player wasn't attached yet when it settled: looked at again shortly. */
@@ -292,6 +294,14 @@ class MindPillAccessibilityService : AccessibilityService() {
                 }
                 val from = event.fromIndex
                 val to = event.toIndex
+                if (from < 0 && to < 0) {
+                    // No positions at all (YouTube's current Shorts player): one swipe arrives as a
+                    // quick burst of events. Wait until it goes quiet, then identify the Short on
+                    // screen and count it once (see onIndexlessSwipe).
+                    source?.recycleCompat()
+                    scheduleIndexlessSettle(platform)
+                    return
+                }
                 val settled = from >= 0 && (to < 0 || to == from) || (from < 0 && to >= 0)
                 if (!settled || source == null) {
                     // Mid-swipe (or no node): nothing to identify; the counter just tracks the motion.
@@ -307,6 +317,56 @@ class MindPillAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> requestSurfaceCheck(platform)
         }
+    }
+
+    private var indexlessPlatform: Platform? = null
+    private val indexlessSettle = Runnable {
+        val p = indexlessPlatform ?: return@Runnable
+        counterOps.trySend(CounterOp.IndexlessSwipe(p, System.currentTimeMillis()))
+    }
+
+    /** Restarts the quiet timer on every event of a position-less swipe; it fires once the burst ends. */
+    private fun scheduleIndexlessSettle(platform: Platform) {
+        indexlessPlatform = platform
+        handler.removeCallbacks(indexlessSettle)
+        handler.postDelayed(indexlessSettle, INDEXLESS_QUIET_MS)
+    }
+
+    /**
+     * Texts of the player now on screen, for [ReelFingerprint.ofPlayer]: the app's own window,
+     * visible nodes only (the prefetched next Short is off screen and skipped), at most
+     * [MAX_PLAYER_NODES] nodes and [NODES_PER_FRAME] fetches per frame. Text only, not content
+     * descriptions (those carry live like/comment counts).
+     */
+    private suspend fun playerTexts(platform: Platform, budget: FrameBudget): Pair<List<String>, List<String>> {
+        val root = appRoot(platform.packageName) ?: return emptyList<String>() to emptyList()
+        val texts = ArrayList<String>(16)
+        val all = ArrayList<String>(24)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        try {
+            while (queue.isNotEmpty() && visited < MAX_PLAYER_NODES) {
+                val node = queue.poll() ?: break
+                visited++
+                try {
+                    if (!node.isVisibleToUser) continue
+                    node.text?.toString()?.let { texts.add(it); all.add(it) }
+                    node.contentDescription?.toString()?.let(all::add)
+                    budget.await()
+                    val n = node.childCount
+                    for (i in 0 until n) {
+                        budget.await()
+                        node.getChild(i)?.let(queue::add)
+                    }
+                } finally {
+                    node.recycleCompat()
+                }
+            }
+        } finally {
+            while (queue.isNotEmpty()) queue.poll()?.recycleCompat()
+        }
+        return texts to all
     }
 
     /** Applies [counterOps] in order; a settled card is read off the main thread first. */
@@ -327,6 +387,24 @@ class MindPillAccessibilityService : AccessibilityService() {
         when (op) {
             is CounterOp.SurfaceLeft -> swipeCounter.onSurfaceLeft(op.platform, op.at)
             is CounterOp.AppExit -> swipeCounter.onAppExit(op.platform).also { CountingLog.add("${op.platform.name} memory reset (left the app)") }
+            is CounterOp.IndexlessSwipe -> {
+                if (TimerEngine.studyEndsAt() != null) return
+                val (texts, all) = withContext(nodeDispatcher) {
+                    try {
+                        playerTexts(op.platform, cardBudget)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        emptyList<String>() to emptyList()
+                    }
+                }
+                val fingerprint = ReelFingerprint.ofPlayer(texts)
+                val ad = ReelCardClassifier.isAd(all)
+                val counted = swipeCounter.onIndexlessSwipe(op.platform, op.at, fingerprint, countable = !ad)
+                CountingLog.add("${op.platform.name} swipe (no positions) new=$counted text=${if (fingerprint != null) "yes" else "no"} ad=$ad")
+                saveSwipeMemorySoon()
+                if (counted) onReelCounted(op.platform, op.at)
+            }
             is CounterOp.Scroll -> {
                 val source = op.source
                 if (source == null) {
@@ -931,8 +1009,10 @@ class MindPillAccessibilityService : AccessibilityService() {
         overlay.showShield(if (settings.shieldStrict) STRICT_SECONDS else 0)
     }
 
+    /** Momentary system windows that never mean you left the app (screenshots, keyboards, the shade). */
     private fun isTransientPackage(pkg: String): Boolean =
-        pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")
+        pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard") ||
+            pkg.contains("screenshot") || pkg.contains("screenrecord")
 
     override fun onInterrupt() = Unit
 
@@ -986,6 +1066,9 @@ class MindPillAccessibilityService : AccessibilityService() {
         /** Node fetches per display frame while reading a card or scanning for the Shield. */
         const val NODES_PER_FRAME = 35
         const val MAX_SIBLINGS = 8
+        /** A position-less swipe is over once its scroll events stop for this long. */
+        const val INDEXLESS_QUIET_MS = 450L
+        const val MAX_PLAYER_NODES = 160
         const val RECHECK_FIRST_MS = 300L
         const val RECHECK_LAST_MS = 700L
         const val WRITE_BATCH_MS = 250L

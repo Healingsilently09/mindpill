@@ -24,7 +24,8 @@ object SurfaceIds {
 
     private val reelPagers: Map<Platform, List<String>> = mapOf(
         Platform.INSTAGRAM to listOf("clips_viewer_view_pager", "clips_viewer_container"),
-        Platform.YOUTUBE to listOf("reel_recycler", "reel_player_page_container"),
+        // reel_player_underlay: the current Shorts player (2025-26), which reports no positions.
+        Platform.YOUTUBE to listOf("reel_recycler", "reel_player_page_container", "reel_player_underlay"),
     )
 
     /** YouTube's regular (long-form) player. Shorts use the reel_* ids above, which never match these. */
