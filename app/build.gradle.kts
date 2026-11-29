@@ -7,6 +7,12 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Accounts (Firebase Auth + Firestore backup) need the project's google-services.json in app/.
+// Without it the app still builds and runs fully on the phone; sign-in shows as not set up.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 /**
  * Version from git: versionCode = number of commits on HEAD, versionName = "1.0.<count>", so every
  * new commit installs as an update over the last build. Falls back to 2 (above the old fixed
@@ -90,6 +96,14 @@ dependencies {
     implementation(libs.androidx.profileinstaller)
     // Media session + MediaStyle for Calm audio: system media controls and OEM islands.
     implementation(libs.androidx.media)
+
+    // Optional account: Google Sign-In (Credential Manager) + SMS code, Firestore backup.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

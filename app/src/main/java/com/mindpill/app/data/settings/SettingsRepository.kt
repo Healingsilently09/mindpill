@@ -55,6 +55,8 @@ class SettingsRepository(context: Context) {
         val longLimit = booleanPreferencesKey("long_video_limit")
         val longMinutes = intPreferencesKey("long_video_minutes")
         val lockPinHash = stringPreferencesKey("lock_pin_hash")
+        /** When any synced setting last changed (last edit wins across devices). */
+        val updatedAt = longPreferencesKey("settings_updated_at")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -92,7 +94,60 @@ class SettingsRepository(context: Context) {
     suspend fun current(): AppSettings = settings.first()
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {
-        store.edit { block(it) }
+        store.edit {
+            // Only a change to a synced setting counts as "edited" (so setting up a new phone, which
+            // touches per-phone state only, never outranks the settings restored from the account).
+            val before = it.asMap().filterKeys { k -> k.name in SYNCED }
+            block(it)
+            if (it.asMap().filterKeys { k -> k.name in SYNCED } != before) it[Keys.updatedAt] = System.currentTimeMillis()
+        }
+    }
+
+    // ---- Cloud backup ------------------------------------------------------------------------
+
+    /**
+     * The settings that follow an account to a new phone, as typed strings ("i:50", "b:true", …),
+     * plus when they last changed. Never included: the PIN hash (a secret stays on the device)
+     * and per-phone setup state (onboarding, which needs the permissions granted on each phone).
+     */
+    suspend fun exportForSync(): Pair<Map<String, String>, Long> {
+        val p = store.data.first()
+        val values = p.asMap().mapNotNull { (key, value) ->
+            if (key.name !in SYNCED) return@mapNotNull null
+            val encoded = when (value) {
+                is Int -> "i:$value"
+                is Long -> "l:$value"
+                is Boolean -> "b:$value"
+                is Float -> "f:$value"
+                is String -> "s:$value"
+                is Set<*> -> "ss:" + value.joinToString("\u0001")
+                else -> null
+            }
+            encoded?.let { key.name to it }
+        }.toMap()
+        return values to (p[Keys.updatedAt] ?: 0L)
+    }
+
+    /** Applies settings restored from the account (keeping their original change time). */
+    suspend fun importFromSync(values: Map<String, String>, updatedAt: Long) {
+        store.edit { p ->
+            values.forEach { (name, encoded) ->
+                if (name !in SYNCED) return@forEach
+                val type = encoded.substringBefore(":")
+                val v = encoded.substringAfter(":")
+                runCatching {
+                    when (type) {
+                        "i" -> p[intPreferencesKey(name)] = v.toInt()
+                        "l" -> p[longPreferencesKey(name)] = v.toLong()
+                        "b" -> p[booleanPreferencesKey(name)] = v.toBooleanStrict()
+                        "f" -> p[floatPreferencesKey(name)] = v.toFloat()
+                        "s" -> p[stringPreferencesKey(name)] = v
+                        "ss" -> p[stringSetPreferencesKey(name)] = if (v.isEmpty()) emptySet() else v.split("\u0001").toSet()
+                    }
+                }
+            }
+            p[Keys.updatedAt] = updatedAt
+        }
     }
 
     suspend fun ensureFirstUseDay() = edit {
@@ -134,5 +189,15 @@ class SettingsRepository(context: Context) {
     }
     suspend fun setLongVideoMinutes(v: Int) = edit {
         it[Keys.longMinutes] = v.coerceIn(AppSettings.MIN_LONG_MINUTES, AppSettings.MAX_LONG_MINUTES)
+    }
+
+    private companion object {
+        /** DataStore keys that sync with the account. */
+        val SYNCED = setOf(
+            "instagram_limit", "youtube_limit", "daily_limit", "pill_enabled", "pill_size", "manual_lock",
+            "night_lock", "night_start", "night_end", "at_limit", "cooldown", "cooldown_reels", "cooldown_hours",
+            "strict_lock", "shield", "shield_strict", "shield_keywords", "shield_domains", "theme_mode",
+            "long_video_limit", "long_video_minutes", "glass_translucency", "island_mode",
+        )
     }
 }

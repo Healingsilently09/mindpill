@@ -105,6 +105,7 @@ import com.mindpill.app.ui.screens.ProgressScreen
 import com.mindpill.app.ui.screens.SettingsScreen
 import com.mindpill.app.ui.screens.TodayScreen
 import com.mindpill.app.ui.screens.StudyModeScreen
+import com.mindpill.app.ui.screens.LoginScreen
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -131,7 +132,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 }
 
 /** Full-screen pages pushed over the tabs. */
-private enum class Screen { SETTINGS, ALARM_SETTINGS, ONBOARDING }
+private enum class Screen { SETTINGS, ALARM_SETTINGS, ONBOARDING, ACCOUNT }
 
 @Composable
 fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0, openStudyRequest: Int = 0) {
@@ -266,6 +267,7 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
                         screen = top,
                         onBack = pop,
                         onRunWizard = { push(Screen.ONBOARDING) },
+                        onAccount = { push(Screen.ACCOUNT) },
                         onAlarmSettings = { push(Screen.ALARM_SETTINGS) },
                         onOnboardingDone = {
                             tabsReady = true
@@ -305,9 +307,11 @@ private fun PushedScreen(
     onRunWizard: () -> Unit,
     onAlarmSettings: () -> Unit,
     onOnboardingDone: () -> Unit,
+    onAccount: () -> Unit,
 ) {
     when (screen) {
-        Screen.SETTINGS -> SettingsScreen(onBack = onBack, onRunWizard = onRunWizard)
+        Screen.SETTINGS -> SettingsScreen(onBack = onBack, onRunWizard = onRunWizard, onAccount = onAccount)
+        Screen.ACCOUNT -> LoginScreen(onBack = onBack)
         Screen.ALARM_SETTINGS -> AlarmSettingsScreen(onBack = onBack)
         Screen.ONBOARDING -> OnboardingScreen(onDone = onOnboardingDone)
     }

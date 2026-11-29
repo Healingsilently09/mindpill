@@ -48,3 +48,7 @@ data class ChallengeRunEntity(
 data class DayTotalRow(val day: Long, val total: Int)
 
 data class PlatformDayTotalRow(val day: Long, val platform: String, val total: Int)
+
+data class ReelKeyRow(val timestamp: Long, val platform: String)
+
+data class WatchKeyRow(val start: Long, val durationMs: Long, val platform: String, val kind: String)

@@ -1,10 +1,10 @@
 # MindPill
 
-**Scroll on purpose.** MindPill is a 100% offline, zero-ads, privacy-first Android app that counts your Instagram Reels and YouTube Shorts (each against its own daily limit), times long YouTube videos separately, locks the feeds when you ask it to, and shields you from 18+ content.
+**Scroll on purpose.** MindPill is an offline-first, zero-ads, privacy-first Android app that counts your Instagram Reels and YouTube Shorts (each against its own daily limit), times long YouTube videos separately, locks the feeds when you ask it to, and shields you from 18+ content.
 
-- **No INTERNET permission.** The manifest strips every network permission, so nothing can leave the device.
-- **On-device only.** Counts, schedules and Shield lists live in Room and DataStore. They're excluded from cloud backups and device transfer.
-- **No ads, no account, no analytics.**
+- **Works fully offline.** Counting, locks, the 18+ Shield, Study Mode, Calm audio and alarms never need a network. Screen content (including browser addresses) is processed on the device and never sent anywhere.
+- **Account optional.** Without one, everything lives only in Room and DataStore on the phone (excluded from Android's own cloud backups and device transfer). Sign in with Google and/or an SMS code to back up and restore your progress; see [Accounts & cloud backup](#accounts--cloud-backup).
+- **No ads, no analytics.**
 
 ## Built By
 
@@ -70,6 +70,26 @@ The **Brain Mascot** changes mood with the share of a daily limit you've used, f
 
 **Across restarts** MindPill keeps your counts, limits and settings (Room, DataStore), your running and paused habit timers (their end times keep counting while the app is closed), the last Focus & Calm mix and volumes, and the recent swipe memory.
 
+## Accounts & cloud backup
+
+Optional, in **Settings → Account & cloud backup**:
+
+- **Sign in with Google** (Android's Credential Manager: pick an account from the system sheet, no password) **or with your phone number** (a 6-digit SMS code).
+- **Link the other method** to the same account: once both are linked, either one recovers it on a new phone.
+- **Backup and restore by merging.** On every sign-in, on app start and when you leave the app (at most every 15 minutes), this phone's progress is merged with the account's backup, both ways. Records merge by identity, so nothing is lost or counted twice: reels and watch time are unions, finished challenge results beat in-progress ones, study days keep the fuller record, and the most recent settings edit wins. Signing out keeps everything on the phone.
+- **What's backed up:** Reels/Shorts counts, watch time, limits and locks, focus schedules, challenges, study minutes and appearance. **Never uploaded:** the Settings & Lock PIN, and anything read from the screen.
+- **Where:** Firebase Authentication and Cloud Firestore, under `users/{uid}`, readable and writable only by that user ([`firebase/firestore.rules`](firebase/firestore.rules)).
+
+### Setting up the Firebase project
+
+Accounts need a Firebase project; without one the app builds and runs with accounts switched off.
+
+1. Create a Firebase project and add an Android app with package `com.mindpill.app`.
+2. Register the signing certificate's SHA-1 and SHA-256 fingerprints (needed for Google Sign-In and phone auth).
+3. Enable **Authentication → Sign-in method → Google** and **Phone**.
+4. Create a **Cloud Firestore** database and publish `firebase/firestore.rules`.
+5. Download `google-services.json`. Either place it at `app/google-services.json` for local builds, or store it base64-encoded in the `GOOGLE_SERVICES_JSON` repository secret, which CI writes into place before building.
+
 ## Permissions
 
 | Permission | Why |
@@ -77,6 +97,7 @@ The **Brain Mascot** changes mood with the share of a daily limit you've used, f
 | Accessibility service | Count swipes and watch time, enforce locks, power the 18+ Shield |
 | Display over other apps | Floating pill, Overlay-mode Dynamic Island |
 | Usage access (optional) | Show how long Instagram/YouTube were open, from Android's own usage stats |
+| Internet, network state | Only for the optional account (sign-in and cloud backup) |
 | Notifications / foreground service | Silent notification that keeps the pill alive; timer and Calm notifications |
 | Promoted notifications (Android 16) | Live Updates for running timers in Native island mode |
 | Exact alarms, full-screen intent | Smart Alarms that ring on time over the lock screen |
@@ -89,7 +110,7 @@ Requirements: JDK 17 and the Android SDK (platform 35).
 ./gradlew test assembleRelease
 ```
 
-The optimised APK (R8-shrunk, unused resources removed, baseline profile included, signed with the standard debug signing config) is written to `app/build/outputs/apk/release/app-release.apk`; `assembleDebug` still builds an unoptimised debug APK for development. CI (`.github/workflows/build-apk.yml`) runs `test assembleRelease` on every push to `main`, checks the merged manifest for `INTERNET`, uploads `app-release.apk` as an artifact and publishes it as **MindPill.apk** on the rolling `latest` release.
+The optimised APK (R8-shrunk, unused resources removed, baseline profile included, signed with the standard debug signing config) is written to `app/build/outputs/apk/release/app-release.apk`; `assembleDebug` still builds an unoptimised debug APK for development. CI (`.github/workflows/build-apk.yml`) runs `test assembleRelease` on every push to `main`, lists the merged manifest's permissions, uploads `app-release.apk` as an artifact and publishes it as **MindPill.apk** on the rolling `latest` release.
 
 ## Project layout
 
@@ -100,13 +121,14 @@ app/src/main/java/com/mindpill/app/
 ├── data/        Room entities/DAOs, DataStore settings, repositories
 ├── service/     Accessibility service, overlays, floating pill, Dynamic Island, boot receiver
 ├── clock/       Alarms, ring screen, habit timers
+├── account/     Optional account: Google / SMS sign-in, profiles, cloud sync (merge)
 ├── audio/       Focus & Calm playback (tones on AudioTrack, nature loops on MediaPlayer, media session)
 ├── widget/      Home-screen widget
 └── ui/          Jetpack Compose (Material 3) screens, components, Liquid Glass material, theme
 tools/soundscapes/  Scripts that build the bundled nature loops (CC0 field recordings + synthesised brown noise)
 ```
 
-Stack: Kotlin 2.0, Jetpack Compose (Material 3), Haze (live blur), Room, DataStore, AndroidX Media, AGP 8.7, Gradle 8.10. minSdk 26, target/compile SDK 35. The version is derived from git (`versionCode` = commit count, `versionName` = `1.0.<count>`).
+Stack: Kotlin 2.0, Jetpack Compose (Material 3), Haze (live blur), Room, DataStore, AndroidX Media, Firebase Auth + Firestore, Credential Manager, AGP 8.7, Gradle 8.10. minSdk 26, target/compile SDK 35. The version is derived from git (`versionCode` = commit count, `versionName` = `1.0.<count>`).
 
 ## Notes
 

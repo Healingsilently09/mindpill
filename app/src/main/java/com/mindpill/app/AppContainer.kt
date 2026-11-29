@@ -27,6 +27,21 @@ class AppContainer(context: Context) {
     val alarms = AlarmRepository(db.alarmDao())
     val clockSettings = ClockSettingsRepository(context)
     val alarmScheduler = AlarmScheduler(context.applicationContext)
+
+    /**
+     * Optional account (Google and/or SMS code) with cloud backup. Without a Firebase project in
+     * the build it reports NotConfigured and everything keeps working on the phone only.
+     */
+    val auth: com.mindpill.app.account.AuthManager by lazy {
+        com.mindpill.app.account.AuthManager(
+            backend = com.mindpill.app.account.FirebaseAuthBackend(context.applicationContext),
+            profiles = com.mindpill.app.account.FirestoreUserRepository(),
+            sync = com.mindpill.app.account.CloudSyncService(
+                com.mindpill.app.account.RoomLocalStore(context.applicationContext, settings),
+                com.mindpill.app.account.FirestoreCloudStore(),
+            ),
+        )
+    }
 }
 
 /** In-process live state shared between the accessibility service, the overlay service and the UI. */
@@ -55,6 +70,8 @@ class MindPillApp : Application() {
         com.mindpill.app.clock.TimerEngine.restore(this)
         com.mindpill.app.clock.StudyLog.restore(this)
         com.mindpill.app.audio.CalmAudio.restore(this)
+        // Signed-in accounts merge this phone with their cloud backup once at start.
+        appScope.launch { runCatching { container.auth.syncIfDue() } }
         // Top-centre live activity for timers and Calm audio; idle (no window) when nothing runs.
         com.mindpill.app.service.DynamicIsland.install(this)
     }

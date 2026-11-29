@@ -44,6 +44,13 @@ interface ReelEventDao {
 
     @Query("SELECT timestamp FROM reel_events WHERE timestamp >= :since ORDER BY timestamp")
     suspend fun timesSince(since: Long): List<Long>
+
+    /** Every counted reel's identity, for cloud sync. */
+    @Query("SELECT timestamp, platform FROM reel_events")
+    suspend fun keys(): List<ReelKeyRow>
+
+    @Insert
+    suspend fun insertAll(events: List<ReelEventEntity>)
 }
 
 @Dao
@@ -59,12 +66,21 @@ interface WatchSegmentDao {
 
     @Query("SELECT COALESCE(SUM(durationMs), 0) FROM watch_segments WHERE epochDay = :day AND kind = :kind")
     suspend fun total(day: Long, kind: String): Long
+
+    @Query("SELECT start, durationMs, platform, kind FROM watch_segments")
+    suspend fun keys(): List<WatchKeyRow>
+
+    @Insert
+    suspend fun insertAll(segments: List<WatchSegmentEntity>)
 }
 
 @Dao
 interface ScheduleDao {
     @Query("SELECT * FROM schedules ORDER BY startMinute")
     fun observeAll(): Flow<List<ScheduleEntity>>
+
+    @Query("SELECT * FROM schedules")
+    suspend fun all(): List<ScheduleEntity>
 
     @Insert
     suspend fun insert(schedule: ScheduleEntity): Long
@@ -80,6 +96,9 @@ interface ScheduleDao {
 interface ChallengeDao {
     @Query("SELECT * FROM challenge_runs ORDER BY startEpochDay DESC, id DESC")
     fun observeAll(): Flow<List<ChallengeRunEntity>>
+
+    @Query("SELECT * FROM challenge_runs")
+    suspend fun all(): List<ChallengeRunEntity>
 
     @Insert
     suspend fun insert(run: ChallengeRunEntity): Long

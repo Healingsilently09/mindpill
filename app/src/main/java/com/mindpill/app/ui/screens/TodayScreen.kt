@@ -143,7 +143,7 @@ fun TodayScreen(onSettings: () -> Unit, onSetup: () -> Unit, onOpenCalm: () -> U
 
         item("footer") {
             Text(
-                "Private by design · works 100% offline",
+                "Private by design · works offline",
                 style = MaterialTheme.typography.bodySmall,
                 color = MindColors.TextMuted,
                 textAlign = TextAlign.Center,

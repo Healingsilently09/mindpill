@@ -83,7 +83,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 when (current) {
                     Step.WELCOME -> StepContent(
                         BrainMood.HAPPY, "Meet your Brain",
-                        "MindPill helps you scroll Reels & Shorts on purpose, not on autopilot. It counts every swipe, locks feeds when you ask, and shields you from 18+ content.\n\n100% offline. Zero ads. No account. Your data never leaves this phone.",
+                        "MindPill helps you scroll Reels & Shorts on purpose, not on autopilot. It counts every swipe, locks feeds when you ask, and shields you from 18+ content.\n\nWorks fully offline. Zero ads. No account needed; sign in later only if you want a cloud backup.",
                     )
                     Step.OVERLAY -> PermissionStep(
                         BrainMood.FOCUSED, "Floating pill",

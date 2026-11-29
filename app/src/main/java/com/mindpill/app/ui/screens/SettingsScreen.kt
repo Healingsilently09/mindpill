@@ -3,6 +3,8 @@
 package com.mindpill.app.ui.screens
 
 import androidx.compose.foundation.layout.*
+import com.mindpill.app.appContainer
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -48,7 +50,7 @@ import com.mindpill.app.widget.MindPillWidgetProvider
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit, onAccount: () -> Unit = {}) {
     val vm = containerViewModel { SettingsViewModel(it) }
     val settings by vm.settings.collectAsStateWithLifecycle()
     val s = settings ?: return
@@ -82,6 +84,8 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
 
     MindScreen("Settings", "Limits, locks, privacy and appearance", onBack = onBack) {
         // Appearance
+        // Optional account: Google or SMS sign-in, cloud backup and restore.
+        item("account") { AccountEntry(onAccount) }
         item("set1") {
             MindCard(contentPadding = SettingsCardPadding) {
                 SectionLabel("Appearance")
@@ -339,7 +343,8 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit) {
             MindCard(contentPadding = SettingsCardPadding) {
                 SectionLabel("Privacy")
                 Text(
-                    "MindPill has no internet permission and no ads. Your counts, schedules and Shield lists live only in this phone's storage, and are excluded from cloud backups.",
+                    "No ads, no tracking. Without an account everything stays in this phone's storage (excluded from Android's own cloud backups). " +
+                        "If you sign in, your progress is also backed up to your account, readable only by you; your PIN is never uploaded.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MindColors.TextSecondary,
                 )
@@ -464,5 +469,31 @@ private fun GlassTranslucencySlider(saved: Float, onCommit: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth()) {
         Text("Clear", style = MaterialTheme.typography.bodySmall, color = MindColors.TextMuted, modifier = Modifier.weight(1f))
         Text("Frosted", style = MaterialTheme.typography.bodySmall, color = MindColors.TextMuted)
+    }
+}
+
+@Composable
+private fun AccountEntry(onOpen: () -> Unit) {
+    val auth = LocalContext.current.appContainer.auth
+    val state by auth.state.collectAsStateWithLifecycle()
+    MindCard(Modifier.clip(CardShape).clickable(onClickLabel = "Open account", onClick = onOpen), contentPadding = SettingsCardPadding) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.AccountCircle, null, tint = MindColors.Accent, modifier = Modifier.size(32.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Account & cloud backup", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when (val s = state) {
+                        com.mindpill.app.account.AuthState.NotConfigured -> "Not available in this build"
+                        com.mindpill.app.account.AuthState.SignedOut -> "Sign in with Google or a phone number to back up your progress"
+                        is com.mindpill.app.account.AuthState.CodeSent -> "Waiting for the SMS code"
+                        is com.mindpill.app.account.AuthState.SignedIn -> s.user.email ?: s.user.phone ?: "Signed in"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MindColors.TextSecondary,
+                )
+            }
+            Icon(Icons.Rounded.ChevronRight, null, tint = MindColors.TextSecondary)
+        }
     }
 }

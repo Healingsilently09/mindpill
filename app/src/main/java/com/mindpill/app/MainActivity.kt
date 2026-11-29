@@ -64,6 +64,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         LiveState.appInForeground.value = false
+        // Back up what changed while you were in the app (signed in only, throttled).
+        (application as MindPillApp).appScope.launch { runCatching { appContainer.auth.syncIfDue() } }
         MindPillWidgetProvider.requestUpdate(this)
         super.onStop()
     }

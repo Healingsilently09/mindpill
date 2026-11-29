@@ -3,11 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        Privacy first: MindPill is 100% offline. It deliberately declares NO network permission,
-        and strips any that a library might try to merge in.
+        Network is used only for the optional account (Google / SMS sign-in) and its cloud backup.
+        Counting, locks, the Shield, Calm audio and alarms all work fully offline.
     -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
 
     <!-- Floating Brain pill over Reels/Shorts -->

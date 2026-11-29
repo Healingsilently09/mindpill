@@ -267,6 +267,14 @@ object StudyLog {
         _entries.value = StudyStats.decode(text)
     }
 
+    /** Replaces whole days (from a cloud restore). */
+    fun replaceDays(context: Context, days: Map<Long, List<Int>>) {
+        if (days.isEmpty()) return
+        val next = _entries.value.filter { it.epochDay !in days.keys } + days.flatMap { (d, list) -> list.map { StudyEntry(d, it) } }
+        _entries.value = next.sortedBy { it.epochDay }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, StudyStats.encode(_entries.value)).apply()
+    }
+
     fun add(context: Context, minutes: Int) {
         if (minutes <= 0) return
         val today = LocalDate.now().toEpochDay()
