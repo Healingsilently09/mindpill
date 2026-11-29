@@ -17,6 +17,11 @@ import androidx.core.content.ContextCompat
 import com.mindpill.app.R
 import com.mindpill.app.domain.clock.HabitTimer
 import com.mindpill.app.domain.clock.TimerCodec
+import com.mindpill.app.domain.clock.TimerKind
+import com.mindpill.app.domain.clock.StudyPresets
+import com.mindpill.app.domain.clock.StudyEntry
+import com.mindpill.app.domain.clock.StudyStats
+import java.time.LocalDate
 import com.mindpill.app.domain.clock.TimerBoard
 import com.mindpill.app.domain.clock.TimerStatus
 import com.mindpill.app.util.LiveUpdates
@@ -71,10 +76,32 @@ object TimerEngine {
         update(context) { it + HabitTimer(nextId++, label, emoji, durationMs).start(now()) }
 
     fun pause(context: Context, id: Long) = mutate(context, id) { it.pause(now()) }
-    fun resume(context: Context, id: Long) = mutate(context, id) { it.start(now()) }
-    fun reset(context: Context, id: Long) = mutate(context, id) { it.reset() }
+    fun resume(context: Context, id: Long) = mutate(context, id) { if (it.isStudy) it else it.start(now()) }
+
+    /** The running Study Mode session, if any. */
+    fun studySession(): HabitTimer? =
+        _timers.value.firstOrNull { it.isStudy && it.status == TimerStatus.RUNNING && it.endsAt > now() }
+
+    /** End of the running Study Mode session (feeds locked, counting paused until then). */
+    fun studyEndsAt(): Long? = TimerBoard.studyEndsAt(_timers.value, now())
+
+    /**
+     * Starts a Study Mode session: a countdown that locks Reels & Shorts until it ends. One at a
+     * time; returns false if a session is already running.
+     */
+    fun startStudy(context: Context, label: String, emoji: String, minutes: Int): Boolean {
+        if (studySession() != null) return false
+        val ms = minutes.coerceIn(StudyPresets.MIN_MINUTES, StudyPresets.MAX_MINUTES) * 60_000L
+        update(context) { list -> list.filterNot { it.isStudy } + HabitTimer(nextId++, label, emoji, ms, kind = TimerKind.STUDY).start(now()) }
+        return true
+    }
+    fun reset(context: Context, id: Long) = mutate(context, id) { if (it.isStudy) it else it.reset() }
 
     fun remove(context: Context, id: Long) {
+        // Ending a study session early still logs the minutes actually studied.
+        _timers.value.firstOrNull { it.id == id && it.isStudy && it.status == TimerStatus.RUNNING }?.let { t ->
+            StudyLog.add(context, ((t.durationMs - t.remaining(now())) / 60_000L).toInt())
+        }
         NotificationManagerCompat.from(context).cancel(ClockNotifications.timerDoneId(id))
         update(context) { list -> list.filterNot { it.id == id } }
     }
@@ -83,7 +110,10 @@ object TimerEngine {
     fun onDue(context: Context) {
         val (updated, finished) = TimerBoard.completeDue(_timers.value, now())
         _timers.value = updated
-        finished.forEach { notifyDone(context, it) }
+        finished.forEach { t ->
+            if (t.isStudy) StudyLog.add(context, (t.durationMs / 60_000L).toInt())
+            notifyDone(context, t)
+        }
         sync(context)
     }
 
@@ -189,7 +219,7 @@ class TimerService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
-            .setContentIntent(ClockNotifications.openClockIntent(this, 8))
+            .setContentIntent(if (first?.isStudy == true) openStudyIntent() else ClockNotifications.openClockIntent(this, 8))
             .apply {
                 if (first != null) {
                     setWhen(first.endsAt)
@@ -204,6 +234,14 @@ class TimerService : Service() {
             .build()
     }
 
+    private fun openStudyIntent(): PendingIntent = PendingIntent.getActivity(
+        this, 9,
+        Intent(this, com.mindpill.app.MainActivity::class.java)
+            .putExtra(com.mindpill.app.MainActivity.EXTRA_OPEN_STUDY, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
@@ -213,5 +251,27 @@ class TimerService : Service() {
         fun start(context: Context) {
             runCatching { ContextCompat.startForegroundService(context, Intent(context, TimerService::class.java)) }
         }
+    }
+}
+
+/** Minutes studied per day (Study Mode sessions), kept on the device. Main thread only. */
+object StudyLog {
+    private const val PREFS = "study_log"
+    private const val KEY = "entries"
+    private const val KEEP_DAYS = 120
+    private val _entries = MutableStateFlow<List<StudyEntry>>(emptyList())
+    val entries: StateFlow<List<StudyEntry>> = _entries.asStateFlow()
+
+    fun restore(context: Context) {
+        val text = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "").orEmpty()
+        _entries.value = StudyStats.decode(text)
+    }
+
+    fun add(context: Context, minutes: Int) {
+        if (minutes <= 0) return
+        val today = LocalDate.now().toEpochDay()
+        val next = (_entries.value + StudyEntry(today, minutes)).filter { it.epochDay > today - KEEP_DAYS }
+        _entries.value = next
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, StudyStats.encode(next)).apply()
     }
 }

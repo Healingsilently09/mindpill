@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="obsidian">#FF0E0D0B</color>
-    <color name="card">#FF1A1815</color>
-    <color name="amber">#FFF3B768</color>
-    <color name="gold">#FFF6D29B</color>
-    <color name="text_primary">#FFF5EFE6</color>
+    <color name="obsidian">#FF141813</color>
+    <color name="card">#FF191E18</color>
+    <color name="amber">#FFA3C69A</color>
+    <color name="gold">#FFC4DCB8</color>
+    <color name="text_primary">#FFEEF1E7</color>
     <color name="text_secondary">#FFA89F92</color>
     <color name="status_good">#FF7BC67E</color>
     <color name="status_caution">#FFF3B768</color>
@@ -14,7 +14,7 @@
     <color name="pill_text_caution">#FFFFC857</color>
     <color name="pill_text_over">#FFFF5252</color>
     <color name="pill_text_shadow">#CC000000</color>
-    <color name="ic_launcher_background">#FF0E0D0B</color>
-    <!-- Window background behind the first frame: day cream, night obsidian (values-night). -->
-    <color name="app_background">#FFF5EFE6</color>
+    <color name="ic_launcher_background">#FF141813</color>
+    <!-- Window background behind the first frame: day beige, night olive-charcoal (values-night). -->
+    <color name="app_background">#FFF3EEE3</color>
 </resources>

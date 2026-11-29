@@ -100,4 +100,17 @@ class BlockEngineTest {
         val config = BlockConfig(manualLock = true, instagramLimit = 99, youtubeLimit = 99)
         Platform.entries.forEach { assertEquals(BlockReason.MANUAL, BlockEngine.evaluate(config, monNoon, it, 0).reason) }
     }
+
+    @Test fun `a study session locks both feeds until it ends`() {
+        val until = monNoon.toInstant().toEpochMilli() + 45 * minute
+        val config = BlockConfig(studyUntil = until, instagramLimit = 999, youtubeLimit = 999)
+        Platform.entries.forEach { p ->
+            val d = BlockEngine.evaluate(config, monNoon, p, 0)
+            assertEquals(BlockReason.STUDY, d.reason)
+            assertEquals(LocalDateTime.of(2026, 11, 23, 12, 45), d.until)
+        }
+        assertFalse(BlockEngine.evaluate(config, at(23, 12, 46), Platform.INSTAGRAM, 0).blocked)
+        // The manual lock still outranks it.
+        assertEquals(BlockReason.MANUAL, BlockEngine.evaluate(config.copy(manualLock = true), monNoon, Platform.YOUTUBE, 0).reason)
+    }
 }

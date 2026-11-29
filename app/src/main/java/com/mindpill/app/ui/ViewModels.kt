@@ -37,6 +37,11 @@ import com.mindpill.app.domain.StreakCalculator
 import com.mindpill.app.domain.TimeWindow
 import com.mindpill.app.domain.TimelineSegment
 import com.mindpill.app.domain.WatchKind
+import com.mindpill.app.clock.TimerEngine
+import com.mindpill.app.clock.StudyLog
+import com.mindpill.app.domain.clock.TimerBoard
+import com.mindpill.app.domain.clock.StudyEntry
+import com.mindpill.app.domain.clock.HabitTimer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -121,10 +126,13 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
     private val clock = clockFlow()
     private val counts = clock.map { it.toLocalDate() }.distinctUntilChanged().flatMapLatest { c.usage.observeCounts(it) }
 
-    val state: StateFlow<TodayState> = combine(clock, counts, c.usage.observeDayTotals(), c.settings.settings, c.schedules.schedules) { now, counts, totals, s, schedules ->
+    private val studyUntil = TimerEngine.timers.map { TimerBoard.studyEndsAt(it, System.currentTimeMillis()) }.distinctUntilChanged()
+    private val schedulesAndStudy = combine(c.schedules.schedules, studyUntil) { a, b -> a to b }
+
+    val state: StateFlow<TodayState> = combine(clock, counts, c.usage.observeDayTotals(), c.settings.settings, schedulesAndStudy) { now, counts, totals, s, (schedules, study) ->
         val today = now.toLocalDate()
         val merged = totals + (today to counts.total)
-        val config = s.blockConfig(schedules).copy(cooldownEnabled = false)
+        val config = s.blockConfig(schedules).copy(cooldownEnabled = false, studyUntil = study)
         val zoned = now.atZone(ZoneId.systemDefault())
         fun feed(p: Platform) = FeedToday(p, counts[p], s.limitFor(p), BlockEngine.evaluate(config, zoned, p, counts[p]))
         TodayState(
@@ -172,8 +180,10 @@ class BlocksViewModel(private val c: AppContainer) : ViewModel() {
     private val clock = clockFlow()
     private val counts = clock.map { it.toLocalDate() }.distinctUntilChanged().flatMapLatest { c.usage.observeCounts(it) }
 
-    val state: StateFlow<BlocksState> = combine(clock, c.settings.settings, c.schedules.schedules, counts) { now, s, schedules, counts ->
-        val config = s.blockConfig(schedules)
+    private val studyUntil = TimerEngine.timers.map { TimerBoard.studyEndsAt(it, System.currentTimeMillis()) }.distinctUntilChanged()
+
+    val state: StateFlow<BlocksState> = combine(clock, c.settings.settings, c.schedules.schedules, counts, studyUntil) { now, s, schedules, counts, study ->
+        val config = s.blockConfig(schedules).copy(studyUntil = study)
         val zoned = now.atZone(ZoneId.systemDefault())
         BlocksState(
             settings = s,
@@ -193,6 +203,31 @@ class BlocksViewModel(private val c: AppContainer) : ViewModel() {
     fun setCooldown(on: Boolean) = viewModelScope.launch { c.settings.setCooldown(on) }
     fun setCooldownRule(reels: Int, hours: Int) = viewModelScope.launch { c.settings.setCooldownRule(reels, hours) }
     fun setStrictLock(on: Boolean) = viewModelScope.launch { c.settings.setStrictLock(on) }
+}
+
+// ---- Study Mode ---------------------------------------------------------------------------
+
+@Immutable
+data class StudyState(
+    val session: HabitTimer? = null,
+    val log: List<StudyEntry> = emptyList(),
+    val schedules: List<Schedule> = emptyList(),
+    val strictLock: Boolean = false,
+    val today: LocalDate = LocalDate.now(),
+)
+
+/** Everything focus-related in one place: sessions, their log, and the recurring focus schedules. */
+class StudyViewModel(private val c: AppContainer) : ViewModel() {
+    val state: StateFlow<StudyState> = combine(TimerEngine.timers, StudyLog.entries, c.schedules.schedules, c.settings.settings, dateFlow()) { timers, log, schedules, s, today ->
+        StudyState(
+            session = timers.firstOrNull { it.isStudy && it.status == com.mindpill.app.domain.clock.TimerStatus.RUNNING },
+            log = log,
+            schedules = schedules,
+            strictLock = s.strictLock,
+            today = today,
+        )
+    }.stateIn(this, StudyState())
+
     fun addSchedule(name: String, window: TimeWindow, days: Set<DayOfWeek>) = viewModelScope.launch { c.schedules.add(name, window, days) }
     fun setScheduleEnabled(s: Schedule, on: Boolean) = viewModelScope.launch { c.schedules.setEnabled(s, on) }
     fun deleteSchedule(s: Schedule) = viewModelScope.launch { c.schedules.delete(s) }

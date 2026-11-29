@@ -3,6 +3,8 @@
 package com.mindpill.app.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import com.mindpill.app.data.settings.AppSettings
 import com.mindpill.app.domain.BlockDecision
 import com.mindpill.app.domain.Platform
@@ -27,15 +29,14 @@ private val UNTIL_FORMAT = DateTimeFormatter.ofPattern("h:mm a")
 private val DAY_LETTERS = listOf("M", "T", "W", "T", "F", "S", "S")
 
 @Composable
-fun BlocksScreen(onSettings: () -> Unit) {
+fun BlocksScreen(onSettings: () -> Unit, onOpenStudy: () -> Unit = {}) {
     val vm = containerViewModel { BlocksViewModel(it) }
     val st by vm.state.collectAsStateWithLifecycle()
     val s = st.settings
     val gate = rememberStrictGate(s.strictLock)
     var editingNight by remember { mutableStateOf<Boolean?>(null) } // true=start, false=end
-    var addingSchedule by remember { mutableStateOf(false) }
 
-    MindScreen("Blocks", "Decide when Reels & Shorts are off-limits", onSettings = onSettings) {
+    MindScreen("Block", "Decide when Reels & Shorts are off-limits", onSettings = onSettings) {
         item("b1") {
             MindCard {
                 SectionLabel("Your day")
@@ -124,25 +125,17 @@ fun BlocksScreen(onSettings: () -> Unit) {
                 }, suffix = "h")
             }
         }
-        item("b5") {
-            MindCard {
-                SectionLabel("Focus schedules")
-                if (st.schedules.isEmpty()) {
-                    Text("Add study or work windows when Reels & Shorts stay locked.", style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
-                }
-                st.schedules.forEach { sch ->
-                    ScheduleRow(
-                        sch,
-                        onToggle = { on -> if (on) vm.setScheduleEnabled(sch, true) else gate.request("Pause \"${sch.name}\"") { vm.setScheduleEnabled(sch, false) } },
-                        onDelete = { gate.request("Delete \"${sch.name}\"") { vm.deleteSchedule(sch) } },
-                    )
-                    HorizontalDivider(color = MindColors.Outline.copy(alpha = 0.5f))
-                }
-                Spacer(Modifier.height(8.dp))
-                FilledTonalButton(onClick = { addingSchedule = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Add, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add Schedule")
+        // Focus schedules and study sessions now live together in Study Mode.
+        item("study") {
+            MindCard(Modifier.clip(CardShape).clickable(onClickLabel = "Open Study Mode", onClick = onOpenStudy)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.MenuBook, null, tint = MindColors.Accent)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Focus schedules & study sessions", style = MaterialTheme.typography.titleMedium)
+                        Text("Now in Study Mode: lock both feeds for a session or on a schedule", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, null, tint = MindColors.TextSecondary)
                 }
             }
         }
@@ -175,15 +168,7 @@ fun BlocksScreen(onSettings: () -> Unit) {
         )
     }
 
-    if (addingSchedule) {
-        AddScheduleDialog(
-            onDismiss = { addingSchedule = false },
-            onAdd = { name, window, days ->
-                addingSchedule = false
-                vm.addSchedule(name, window, days)
-            },
-        )
-    }
+
 }
 
 @Composable
@@ -196,7 +181,7 @@ private fun Legend(color: androidx.compose.ui.graphics.Color, label: String) {
 }
 
 @Composable
-private fun ScheduleRow(s: Schedule, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+internal fun ScheduleRow(s: Schedule, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(s.name, style = MaterialTheme.typography.titleMedium)
@@ -235,7 +220,7 @@ fun TimePickerDialog(title: String, initialMinute: Int, onDismiss: () -> Unit, o
 }
 
 @Composable
-private fun AddScheduleDialog(onDismiss: () -> Unit, onAdd: (String, TimeWindow, Set<DayOfWeek>) -> Unit) {
+internal fun AddScheduleDialog(onDismiss: () -> Unit, onAdd: (String, TimeWindow, Set<DayOfWeek>) -> Unit) {
     var name by remember { mutableStateOf("Study time") }
     var start by remember { mutableIntStateOf(9 * 60) }
     var end by remember { mutableIntStateOf(12 * 60) }

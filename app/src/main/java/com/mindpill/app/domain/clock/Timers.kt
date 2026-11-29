@@ -3,6 +3,13 @@ package com.mindpill.app.domain.clock
 enum class TimerStatus { RUNNING, PAUSED, FINISHED }
 
 /**
+ * HABIT: an everyday countdown (eggs, teeth, a nap). STUDY: a Study Mode session, which also
+ * locks Reels & Shorts and pauses counting until it ends; it can't be paused (a pause would be an
+ * easy way out of the lock), only ended from the Study tab, through Strict Lock when that's on.
+ */
+enum class TimerKind { HABIT, STUDY }
+
+/**
  * A habit/activity countdown. While RUNNING it is defined by its wall-clock end ([endsAt], epoch
  * ms), so nothing needs to tick in the background; PAUSED keeps the remaining time.
  */
@@ -14,7 +21,10 @@ data class HabitTimer(
     val status: TimerStatus = TimerStatus.PAUSED,
     val remainingMs: Long = durationMs,
     val endsAt: Long = 0L,
+    val kind: TimerKind = TimerKind.HABIT,
 ) {
+    val isStudy: Boolean get() = kind == TimerKind.STUDY
+
     fun remaining(now: Long): Long = when (status) {
         TimerStatus.RUNNING -> (endsAt - now).coerceAtLeast(0)
         TimerStatus.PAUSED -> remainingMs
@@ -31,7 +41,7 @@ data class HabitTimer(
     }
 
     fun pause(now: Long): HabitTimer =
-        if (status != TimerStatus.RUNNING) this else copy(status = TimerStatus.PAUSED, remainingMs = remaining(now), endsAt = 0)
+        if (status != TimerStatus.RUNNING || isStudy) this else copy(status = TimerStatus.PAUSED, remainingMs = remaining(now), endsAt = 0)
 
     fun reset(): HabitTimer = copy(status = TimerStatus.PAUSED, remainingMs = durationMs, endsAt = 0)
 
@@ -47,6 +57,10 @@ object TimerBoard {
     /** Wall-clock time of the next timer to finish, or null when nothing runs. */
     fun nextDueAt(timers: List<HabitTimer>): Long? =
         timers.filter { it.status == TimerStatus.RUNNING }.minOfOrNull { it.endsAt }
+
+    /** End time of the running Study Mode session, or null when none runs at [now]. */
+    fun studyEndsAt(timers: List<HabitTimer>, now: Long): Long? =
+        timers.filter { it.isStudy && it.status == TimerStatus.RUNNING && it.endsAt > now }.maxOfOrNull { it.endsAt }
 
     /** Marks every due timer finished; returns the updated list and the ones that just finished. */
     fun completeDue(timers: List<HabitTimer>, now: Long): Pair<List<HabitTimer>, List<HabitTimer>> {
@@ -76,7 +90,7 @@ object TimerCodec {
     fun encode(timers: List<HabitTimer>): String = timers.joinToString("\n") { t ->
         listOf(
             t.id.toString(), b64e.encodeToString(t.label.toByteArray()), b64e.encodeToString(t.emoji.toByteArray()),
-            t.durationMs.toString(), t.status.name, t.remainingMs.toString(), t.endsAt.toString(),
+            t.durationMs.toString(), t.status.name, t.remainingMs.toString(), t.endsAt.toString(), t.kind.name,
         ).joinToString(",")
     }
 
@@ -92,6 +106,8 @@ object TimerCodec {
                 status = TimerStatus.valueOf(f[4]),
                 remainingMs = f[5].toLong(),
                 endsAt = f[6].toLong(),
+                // Saved before Study Mode existed: an everyday timer.
+                kind = f.getOrNull(7)?.let { runCatching { TimerKind.valueOf(it) }.getOrNull() } ?: TimerKind.HABIT,
             )
         }.getOrNull()
     }.toList()
@@ -109,10 +125,54 @@ object TimerPresets {
         TimerPreset("egg_hard", "Hard Egg", "🥚", 10),
         TimerPreset("face_mask", "Face Mask", "🧖", 15),
         TimerPreset("nap", "Nap", "😴", 20),
-        TimerPreset("study_25", "Study", "📚", 25),
         TimerPreset("exercise", "Exercise", "🏃", 30),
-        TimerPreset("study_45", "Deep Study", "🧠", 45),
     )
 
     const val MAX_CUSTOM_MINUTES = 24 * 60
+}
+
+/**
+ * Study Mode session lengths. Study timers used to sit among the Clock's everyday presets; they
+ * live here now, as sessions that lock the feeds.
+ */
+object StudyPresets {
+    data class Preset(val label: String, val emoji: String, val minutes: Int)
+
+    val all: List<Preset> = listOf(
+        Preset("Pomodoro", "🍅", 25),
+        Preset("Study", "📚", 45),
+        Preset("Deep Study", "🧠", 60),
+        Preset("Marathon", "🏔️", 90),
+    )
+
+    const val MIN_MINUTES = 5
+    const val MAX_MINUTES = 4 * 60
+}
+
+/** One study session in the log: the day it ended on and the minutes actually studied. */
+data class StudyEntry(val epochDay: Long, val minutes: Int)
+
+/** Study totals for the Study tab. */
+object StudyStats {
+    fun minutesOn(log: List<StudyEntry>, epochDay: Long): Int = log.filter { it.epochDay == epochDay }.sumOf { it.minutes }
+    fun sessionsOn(log: List<StudyEntry>, epochDay: Long): Int = log.count { it.epochDay == epochDay && it.minutes > 0 }
+    fun minutesInLast(log: List<StudyEntry>, today: Long, days: Int): Int = log.filter { it.epochDay in (today - days + 1)..today }.sumOf { it.minutes }
+
+    /** Consecutive days, ending today (or yesterday, if today has none yet), with any study. */
+    fun streak(log: List<StudyEntry>, today: Long): Int {
+        val days = log.filter { it.minutes > 0 }.map { it.epochDay }.toSet()
+        var d = if (today in days) today else today - 1
+        var n = 0
+        while (d in days) {
+            n++
+            d--
+        }
+        return n
+    }
+
+    fun encode(log: List<StudyEntry>): String = log.joinToString(";") { "${it.epochDay}:${it.minutes}" }
+    fun decode(text: String): List<StudyEntry> = text.split(";").mapNotNull { part ->
+        val f = part.split(":")
+        if (f.size != 2) null else runCatching { StudyEntry(f[0].toLong(), f[1].toInt()) }.getOrNull()
+    }
 }

@@ -4,6 +4,6 @@
         <shape android:shape="rectangle"><corners android:radius="28dp"/><solid android:color="#FF34302A"/></shape>
     </item>
     <item>
-        <shape android:shape="rectangle"><corners android:radius="28dp"/><solid android:color="#FFF3B768"/></shape>
+        <shape android:shape="rectangle"><corners android:radius="28dp"/><solid android:color="#FFA3C69A"/></shape>
     </item>
 </selector>

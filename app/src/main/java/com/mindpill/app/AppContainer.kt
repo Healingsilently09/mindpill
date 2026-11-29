@@ -53,6 +53,7 @@ class MindPillApp : Application() {
         // State that must outlive the process: running/paused timers (their end times keep
         // counting while the app is gone) and the last Calm mix. Tiny files, read once here.
         com.mindpill.app.clock.TimerEngine.restore(this)
+        com.mindpill.app.clock.StudyLog.restore(this)
         com.mindpill.app.audio.CalmAudio.restore(this)
         // Top-centre live activity for timers and Calm audio; idle (no window) when nothing runs.
         com.mindpill.app.service.DynamicIsland.install(this)

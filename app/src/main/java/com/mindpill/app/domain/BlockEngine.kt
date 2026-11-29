@@ -24,6 +24,7 @@ data class CooldownRule(val maxReels: Int, val perHours: Int) {
 
 enum class BlockReason(val title: String) {
     MANUAL("Reels Lock"),
+    STUDY("Study Mode"),
     NIGHT("Night Lock"),
     SCHEDULE("Focus Schedule"),
     LIMIT("Daily Limit"),
@@ -53,6 +54,8 @@ data class BlockConfig(
     val cooldownEnabled: Boolean = false,
     val cooldown: CooldownRule = CooldownRule(maxReels = 10, perHours = 1),
     val schedules: List<Schedule> = emptyList(),
+    /** End of a running Study Mode session (epoch ms): both feeds stay locked until then. */
+    val studyUntil: Long? = null,
 ) {
     fun limitFor(platform: Platform): Int = when (platform) {
         Platform.INSTAGRAM -> instagramLimit
@@ -78,6 +81,17 @@ object BlockEngine {
 
         if (config.manualLock) {
             return BlockDecision(true, BlockReason.MANUAL, detail = "You switched the lock on")
+        }
+
+        config.studyUntil?.let { until ->
+            if (now.toInstant().toEpochMilli() < until) {
+                return BlockDecision(
+                    blocked = true,
+                    reason = BlockReason.STUDY,
+                    until = LocalDateTime.ofInstant(Instant.ofEpochMilli(until), now.zone),
+                    detail = "Study session in progress",
+                )
+            }
         }
 
         if (config.nightLockEnabled && config.nightWindow.contains(TimeWindow.minuteOf(local))) {

@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
     /** Incremented whenever a clock notification asks to open the Clock tab. */
     private var openClockRequest by mutableIntStateOf(0)
     private var openCalmRequest by mutableIntStateOf(0)
+    private var openStudyRequest by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge-to-edge now; MindPillRoot restyles the bar icons whenever Day/Night changes.
@@ -33,7 +34,7 @@ class MainActivity : ComponentActivity() {
         // no screen ever makes one during a frame.
         lifecycleScope.launch { SystemChecks.prefetch(applicationContext) }
         handleIntent(intent)
-        setContent { MindPillRoot(openClockRequest, openCalmRequest) }
+        setContent { MindPillRoot(openClockRequest, openCalmRequest, openStudyRequest) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(ClockActions.EXTRA_OPEN_CLOCK, false) == true) openClockRequest++
         if (intent?.getBooleanExtra(CalmAudioService.EXTRA_OPEN_CALM, false) == true) openCalmRequest++
+        if (intent?.getBooleanExtra(EXTRA_OPEN_STUDY, false) == true) openStudyRequest++
     }
 
     override fun onStart() {
@@ -64,5 +66,10 @@ class MainActivity : ComponentActivity() {
         LiveState.appInForeground.value = false
         MindPillWidgetProvider.requestUpdate(this)
         super.onStop()
+    }
+
+    companion object {
+        /** Opens the Study Mode tab (from a study session's notification or Dynamic Island). */
+        const val EXTRA_OPEN_STUDY = "open_study"
     }
 }

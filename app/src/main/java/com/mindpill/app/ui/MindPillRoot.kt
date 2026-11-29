@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.Icon
@@ -103,26 +104,37 @@ import com.mindpill.app.ui.screens.OnboardingScreen
 import com.mindpill.app.ui.screens.ProgressScreen
 import com.mindpill.app.ui.screens.SettingsScreen
 import com.mindpill.app.ui.screens.TodayScreen
+import com.mindpill.app.ui.screens.StudyModeScreen
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.ui.theme.MindMotion
 import com.mindpill.app.ui.theme.MindPillTheme
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
 
+/** The tabs, in bar order. */
 private enum class Tab(val label: String, val icon: ImageVector) {
     TODAY("Today", Icons.Rounded.Today),
-    BLOCKS("Blocks", Icons.Rounded.Lock),
-    BATTLE("Battle", Icons.Rounded.EmojiEvents),
-    PROGRESS("Progress", Icons.Rounded.Insights),
+    STUDY("Study", Icons.Rounded.MenuBook),
+    BLOCK("Block", Icons.Rounded.Lock),
     CLOCK("Clock", Icons.Rounded.Alarm),
     CALM("Calm", Icons.Rounded.Spa),
+    BATTLE("Battle", Icons.Rounded.EmojiEvents),
+    PROGRESS("Progress", Icons.Rounded.Insights),
+    ;
+
+    companion object {
+        val items: List<NavTab> = entries.map { NavTab(it.label, it.icon) }
+    }
 }
 
 /** Full-screen pages pushed over the tabs. */
 private enum class Screen { SETTINGS, ALARM_SETTINGS, ONBOARDING }
 
 @Composable
-fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
+fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0, openStudyRequest: Int = 0) {
     val context = LocalContext.current
     val settings by remember { context.appContainer.settings.settings }.collectAsStateWithLifecycle(initialValue = null)
     val systemDark = isSystemInDarkTheme()
@@ -147,7 +159,7 @@ fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0) {
             val loaded = settings ?: return@GlassBackground
             val firstRun = remember { !loaded.onboardingDone }
             CompositionLocalProvider(LocalLockPin provides loaded.lockPinHash) {
-                AppNavigation(firstRun, openClockRequest, openCalmRequest)
+                AppNavigation(firstRun, openClockRequest, openCalmRequest, openStudyRequest)
             }
         }
       }
@@ -180,9 +192,10 @@ private fun stackSaver() = listSaver<SnapshotStateList<Screen>, String>(
  * backdrop, so nothing ever dims or flashes the background.
  */
 @Composable
-private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequest: Int) {
+private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequest: Int, openStudyRequest: Int) {
     val scope = rememberCoroutineScope()
-    val tabs = rememberTabsState()
+    // The selected tab survives rotation and process death (rememberSaveable inside).
+    val pager = rememberPagerState { Tab.entries.size }
     val stack = rememberSaveable(saver = stackSaver()) {
         mutableStateListOf<Screen>().apply { if (firstRun) add(Screen.ONBOARDING) }
     }
@@ -198,14 +211,21 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
     LaunchedEffect(openClockRequest) {
         if (openClockRequest > 0 && tabsReady) {
             stack.clear()
-            tabs.select(Tab.CLOCK.ordinal, animate = false)
+            pager.scrollToPage(Tab.CLOCK.ordinal)
         }
     }
     // Opened from the Focus & Calm notification: the Calm tab, beside Clock.
     LaunchedEffect(openCalmRequest) {
         if (openCalmRequest > 0 && tabsReady) {
             stack.clear()
-            tabs.select(Tab.CALM.ordinal, animate = false)
+            pager.scrollToPage(Tab.CALM.ordinal)
+        }
+    }
+    // Opened from a study session's notification or the Dynamic Island.
+    LaunchedEffect(openStudyRequest) {
+        if (openStudyRequest > 0 && tabsReady) {
+            stack.clear()
+            pager.scrollToPage(Tab.STUDY.ordinal)
         }
     }
 
@@ -218,11 +238,11 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
     Box(Modifier.fillMaxSize()) {
         if (tabsReady) {
             MainTabs(
-                tabs = tabs,
+                pager = pager,
                 visible = stack.isEmpty(),
                 onSettings = { push(Screen.SETTINGS) },
                 onSetup = { push(Screen.ONBOARDING) },
-                onOpenCalm = { scope.launch { tabs.select(Tab.CALM.ordinal) } },
+                onOpenCalm = { scope.launch { pager.glideTo(Tab.CALM.ordinal) } },
                 onAlarmSettings = { push(Screen.ALARM_SETTINGS) },
                 modifier = Modifier
                     .graphicsLayer {
@@ -250,7 +270,7 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
                         onOnboardingDone = {
                             tabsReady = true
                             stack.clear()
-                            scope.launch { tabs.select(Tab.TODAY.ordinal, animate = false) }
+                            scope.launch { pager.scrollToPage(Tab.TODAY.ordinal) }
                         },
                     )
                 }
@@ -294,42 +314,14 @@ private fun PushedScreen(
 }
 
 /**
- * The selected tab and the slide between tabs. A switch is one directional slide between the two
- * pages involved, even for distant tabs; the slide is read in the graphics layer only, so the
- * pages themselves don't recompose while it runs.
+ * The tabs as one swipeable pager: swipe the content, tap a tab, or drag along the tab bar.
+ * Only the pages on screen are composed (none kept warm off screen); each tab's scroll position
+ * and screen state are saved by the pager while it's away, and view models are kept, so coming
+ * back is instant. Live blur pauses while the pager moves, so a swipe is pure GPU translation.
  */
-@Stable
-private class TabsState(initial: Int) {
-    var current by mutableIntStateOf(initial)
-        private set
-    var previous by mutableIntStateOf(initial)
-        private set
-    val progress = Animatable(1f)
-
-    suspend fun select(index: Int, animate: Boolean = true) {
-        if (index == current) return
-        // Interrupted mid-slide: continue from whichever page is mostly on screen.
-        previous = if (progress.value < 0.5f) previous else current
-        current = index
-        if (animate) {
-            progress.snapTo(0f)
-            progress.animateTo(1f, MindMotion.screen(0.001f))
-        } else {
-            progress.snapTo(1f)
-        }
-    }
-
-    companion object {
-        val Saver: Saver<TabsState, Int> = Saver(save = { it.current }, restore = { TabsState(it) })
-    }
-}
-
-@Composable
-private fun rememberTabsState(): TabsState = rememberSaveable(saver = TabsState.Saver) { TabsState(Tab.TODAY.ordinal) }
-
 @Composable
 private fun MainTabs(
-    tabs: TabsState,
+    pager: PagerState,
     visible: Boolean,
     onSettings: () -> Unit,
     onSetup: () -> Unit,
@@ -338,127 +330,45 @@ private fun MainTabs(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val select: (Tab) -> Unit = { tab -> scope.launch { tabs.select(tab.ordinal) } }
-    // Only the tab on screen is composed (plus the outgoing one while it slides away). Each tab's
-    // state (scroll position, sections) lives in the saveable holder, and view models are kept,
-    // so coming back is instant without hidden tabs costing any layout, draw or blur work.
-    val saved = rememberSaveableStateHolder()
+    val select: (Int) -> Unit = { index -> scope.launch { pager.glideTo(index) } }
     // One small blur state per tab: a tab's list feeds only its own top bar and the tab bar.
     val tabHaze = remember { Tab.entries.associateWith { HazeState() } }
-    val sliding = tabs.progress.isRunning
-    // Pages run edge to edge and scroll under the floating tab bar, which live-blurs them.
+    val moving = pager.isScrollInProgress
     Box(modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalBottomChrome provides NavBarSpace,
-            LocalBlurPaused provides (LocalBlurPaused.current || sliding),
+            LocalBlurPaused provides (LocalBlurPaused.current || moving),
         ) {
-            Tab.entries.forEach { tab ->
-                val index = tab.ordinal
-                val shown = index == tabs.current
-                if (!shown && !(sliding && index == tabs.previous)) return@forEach
-                key(tab) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val p = tabs.progress.value
-                                val dir = if (tabs.current >= tabs.previous) 1f else -1f
-                                translationX = if (index == tabs.current) dir * (1f - p) * size.width else -dir * p * size.width
-                            }
-                            .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
-                    ) {
-                        saved.SaveableStateProvider(tab.name) {
-                            CompositionLocalProvider(
-                                LocalPageVisible provides (visible && shown),
-                                LocalScreenHaze provides tabHaze.getValue(tab),
-                            ) {
-                                when (tab) {
-                                    Tab.TODAY -> TodayScreen(onSettings = onSettings, onSetup = onSetup, onOpenCalm = onOpenCalm)
-                                    Tab.BLOCKS -> BlocksScreen(onSettings = onSettings)
-                                    Tab.BATTLE -> BattleScreen(onSettings = onSettings)
-                                    Tab.PROGRESS -> ProgressScreen(onSettings = onSettings)
-                                    Tab.CLOCK -> ClockScreen(onSettings = onSettings, onAlarmSettings = onAlarmSettings)
-                                    Tab.CALM -> CalmScreen(onSettings = onSettings)
-                                }
-                            }
-                        }
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 0,
+                key = { Tab.entries[it].name },
+            ) { page ->
+                val tab = Tab.entries[page]
+                CompositionLocalProvider(
+                    LocalPageVisible provides (visible && page == pager.settledPage),
+                    LocalScreenHaze provides tabHaze.getValue(tab),
+                ) {
+                    when (tab) {
+                        Tab.TODAY -> TodayScreen(onSettings = onSettings, onSetup = onSetup, onOpenCalm = onOpenCalm)
+                        Tab.STUDY -> StudyModeScreen(onSettings = onSettings)
+                        Tab.BLOCK -> BlocksScreen(onSettings = onSettings, onOpenStudy = { select(Tab.STUDY.ordinal) })
+                        Tab.CLOCK -> ClockScreen(onSettings = onSettings, onAlarmSettings = onAlarmSettings)
+                        Tab.CALM -> CalmScreen(onSettings = onSettings)
+                        Tab.BATTLE -> BattleScreen(onSettings = onSettings)
+                        Tab.PROGRESS -> ProgressScreen(onSettings = onSettings)
                     }
                 }
             }
-            CompositionLocalProvider(LocalScreenHaze provides tabHaze.getValue(Tab.entries[tabs.current])) {
-                GlassNavBar(tabs.current, select, Modifier.align(Alignment.BottomCenter))
+            CompositionLocalProvider(LocalScreenHaze provides tabHaze.getValue(Tab.entries[pager.currentPage])) {
+                BottomNavBar(Tab.items, pager, select, Modifier.align(Alignment.BottomCenter))
             }
         }
     }
-    // Back from another tab returns to Today first, as before (only while no page covers the tabs).
-    BackHandler(enabled = visible && tabs.current != Tab.TODAY.ordinal) { select(Tab.TODAY) }
+    // Back from another tab returns to Today first (only while no page covers the tabs).
+    BackHandler(enabled = visible && pager.currentPage != Tab.TODAY.ordinal) { select(Tab.TODAY.ordinal) }
 }
 
 /** Bar height plus its margins: the space each page keeps clear at the bottom of its list. */
-private val NavBarSpace = 62.dp + 8.dp + 8.dp
-
-/**
- * Floating Liquid Glass tab bar: a compact six-item pill that live-blurs the page scrolling under
- * it (half-resolution GPU blur, sampled from the page's list).
- */
-@Composable
-private fun GlassNavBar(selected: Int, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .fillMaxWidth()
-            .height(62.dp)
-            .glass(RoundedCornerShape(31.dp), strong = true, elevation = 10.dp, live = true)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Tab.entries.forEach { tab ->
-            NavItem(tab, selected == tab.ordinal, Modifier.weight(1f)) { onSelect(tab) }
-        }
-    }
-}
-
-@Composable
-private fun NavItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val p = MindColors
-    // One spring drives the pill, the icon tint and the label colour together.
-    val indicator by animateFloatAsState(if (selected) 1f else 0f, MindMotion.bouncy(0.001f), label = "indicator")
-    val interaction = remember { MutableInteractionSource() }
-    val t = indicator.coerceIn(0f, 1f)
-    Column(
-        modifier
-            .fillMaxHeight()
-            .fluidPress(interaction)
-            .clip(RoundedCornerShape(20.dp))
-            .selectable(selected = selected, onClick = onClick, role = Role.Tab, interactionSource = interaction, indication = ripple()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(Modifier.size(width = 44.dp, height = 28.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = indicator.coerceIn(0f, 1f)
-                        scaleX = 0.6f + 0.4f * indicator
-                        scaleY = 0.85f + 0.15f * indicator
-                    }
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(p.Amber),
-            )
-            Icon(tab.icon, contentDescription = null, tint = lerp(p.TextSecondary, p.OnAmber, t), modifier = Modifier.size(20.dp))
-        }
-        Text(
-            tab.label,
-            style = NavLabelStyle,
-            color = lerp(p.TextSecondary, p.Accent, t),
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 1.dp),
-        )
-    }
-}
-
-private val NavLabelStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.5.sp, lineHeight = 13.sp, letterSpacing = 0.sp)
+private val NavBarSpace = BottomNavBarHeight + 8.dp + 8.dp

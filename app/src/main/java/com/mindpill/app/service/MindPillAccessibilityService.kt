@@ -32,6 +32,10 @@ import com.mindpill.app.domain.SwipeCounter
 import com.mindpill.app.domain.WatchKind
 import com.mindpill.app.domain.WatchSegment
 import com.mindpill.app.domain.WatchTimeTracker
+import com.mindpill.app.clock.TimerEngine
+import com.mindpill.app.domain.clock.TimerBoard
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.mindpill.app.widget.MindPillWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +144,12 @@ class MindPillAccessibilityService : AccessibilityService() {
             }
         }
         scope.launch { container.schedules.schedules.collect { schedules = it } }
+        // A study session starting while a feed is open locks it right away.
+        scope.launch {
+            TimerEngine.timers.map { TimerBoard.studyEndsAt(it, System.currentTimeMillis()) }.distinctUntilChanged().collect { until ->
+                if (until != null) surface?.let(::enforceBlocks)
+            }
+        }
         // Pick up the swipe memory from before a restart (process death, reboot, service toggled):
         // reels seen moments ago still don't count again.
         scope.launch {
@@ -211,6 +221,11 @@ class MindPillAccessibilityService : AccessibilityService() {
                 }
                 if (surface != platform) setSurface(platform)
                 val now = System.currentTimeMillis()
+                // Study Mode: the feeds are locked and nothing counts (no stray Short sneaks in).
+                if (TimerEngine.studyEndsAt() != null) {
+                    source?.recycleCompat()
+                    return
+                }
                 val from = event.fromIndex
                 val to = event.toIndex
                 val settled = from >= 0 && (to < 0 || to == from) || (from < 0 && to >= 0)
@@ -445,7 +460,8 @@ class MindPillAccessibilityService : AccessibilityService() {
 
     private fun enforceLongVideoLimit() {
         val s = settings
-        if (!s.longVideoLimitEnabled) return
+        // During a study session long videos are lessons: the deep-dive limit steps aside.
+        if (!s.longVideoLimitEnabled || TimerEngine.studyEndsAt() != null) return
         scope.launch {
             val now = ZonedDateTime.now()
             val saved = withContext(Dispatchers.IO) { container.usage.watchTotal(now.toLocalDate(), WatchKind.LONG_FORM) }
@@ -473,7 +489,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         scope.launch {
             val now = ZonedDateTime.now()
             val s = settings
-            val config = s.blockConfig(schedules)
+            val config = s.blockConfig(schedules).copy(studyUntil = TimerEngine.studyEndsAt())
             val (count, recent) = withContext(Dispatchers.IO) {
                 // This platform's own count: Instagram and YouTube limits are independent.
                 val count = container.usage.countOn(now.toLocalDate(), platform)

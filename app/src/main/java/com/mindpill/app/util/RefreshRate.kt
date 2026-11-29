@@ -37,11 +37,12 @@ object RefreshRate {
             .maxByOrNull { it.refreshRate }
     }
 
-    private fun currentDisplay(activity: Activity): Display? =
+    /** Never throws: some builds refuse a display lookup before the window is attached. */
+    private fun currentDisplay(activity: Activity): Display? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            activity.display
-        } else {
-            @Suppress("DEPRECATION")
-            activity.windowManager.defaultDisplay
+            runCatching { activity.display }.getOrNull()?.let { return it }
         }
+        @Suppress("DEPRECATION")
+        return runCatching { activity.windowManager.defaultDisplay }.getOrNull()
+    }
 }

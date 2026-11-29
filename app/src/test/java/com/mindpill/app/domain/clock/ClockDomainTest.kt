@@ -244,7 +244,9 @@ class TimerTest {
         val minutes = TimerPresets.all.map { it.label to it.minutes }
         assertTrue(("Teeth Brush" to 2) in minutes)
         assertEquals(listOf(6, 8, 10), TimerPresets.all.filter { it.emoji == "🥚" }.map { it.minutes })
-        assertTrue(TimerPresets.all.any { it.minutes == 25 } && TimerPresets.all.any { it.minutes == 45 })
+        // Study timers moved to Study Mode, where they lock the feeds.
+        assertTrue(TimerPresets.all.none { it.label.contains("Study") })
+        assertTrue(StudyPresets.all.any { it.minutes == 25 } && StudyPresets.all.any { it.minutes == 45 })
     }
 }
 
@@ -290,5 +292,43 @@ class TimerCodecTest {
         val back = TimerCodec.decode(TimerCodec.encode(listOf(running, paused)))
         org.junit.Assert.assertEquals(listOf(running, paused), back)
         org.junit.Assert.assertEquals(emptyList<HabitTimer>(), TimerCodec.decode("not,a,timer\n\n"))
+    }
+}
+
+class StudyModeTest {
+    private val now = 1_000_000L
+
+    @org.junit.Test fun `a study session can't be paused or reset, only ended`() {
+        val study = HabitTimer(1, "Study", "📚", 45 * 60_000L, kind = TimerKind.STUDY).start(now)
+        org.junit.Assert.assertEquals(study, study.pause(now + 60_000))
+        org.junit.Assert.assertEquals(TimerStatus.RUNNING, study.pause(now + 60_000).status)
+        val habit = HabitTimer(2, "Tea", "🫖", 4 * 60_000L).start(now)
+        org.junit.Assert.assertEquals(TimerStatus.PAUSED, habit.pause(now + 1_000).status)
+    }
+
+    @org.junit.Test fun `the lock follows the running study session only`() {
+        val study = HabitTimer(1, "Study", "📚", 30 * 60_000L, kind = TimerKind.STUDY).start(now)
+        val habit = HabitTimer(2, "Nap", "😴", 60 * 60_000L).start(now)
+        org.junit.Assert.assertEquals(study.endsAt, TimerBoard.studyEndsAt(listOf(study, habit), now + 1))
+        org.junit.Assert.assertNull(TimerBoard.studyEndsAt(listOf(habit), now))
+        org.junit.Assert.assertNull(TimerBoard.studyEndsAt(listOf(study), study.endsAt)) // ended
+    }
+
+    @org.junit.Test fun `study sessions survive a restart and old saves still load`() {
+        val study = HabitTimer(5, "Deep Study", "🧠", 60 * 60_000L, kind = TimerKind.STUDY).start(now)
+        org.junit.Assert.assertEquals(listOf(study), TimerCodec.decode(TimerCodec.encode(listOf(study))))
+        // A timer saved before Study Mode existed (7 fields) loads as an everyday timer.
+        val old = TimerCodec.decode("3,VGVh,8J-rlg,240000,PAUSED,240000,0").single()
+        org.junit.Assert.assertEquals(TimerKind.HABIT, old.kind)
+    }
+
+    @org.junit.Test fun `study stats add up minutes, sessions and the streak`() {
+        val today = 20_000L
+        val log = listOf(StudyEntry(today, 25), StudyEntry(today, 45), StudyEntry(today - 1, 30), StudyEntry(today - 3, 60))
+        org.junit.Assert.assertEquals(70, StudyStats.minutesOn(log, today))
+        org.junit.Assert.assertEquals(2, StudyStats.sessionsOn(log, today))
+        org.junit.Assert.assertEquals(100, StudyStats.minutesInLast(log, today, 3))
+        org.junit.Assert.assertEquals(2, StudyStats.streak(log, today))
+        org.junit.Assert.assertEquals(log, StudyStats.decode(StudyStats.encode(log)))
     }
 }

@@ -131,8 +131,17 @@ object DynamicIsland {
                 emoji = p.timer.emoji,
                 title = p.timer.label + if (p.others > 0) " +${p.others}" else "",
                 detail = IslandPolicy.timerText(p.timer, now),
-                primaryIcon = if (p.timer.status == TimerStatus.RUNNING) R.drawable.ic_island_pause else R.drawable.ic_island_play,
-                primaryLabel = if (p.timer.status == TimerStatus.RUNNING) "Pause ${p.timer.label}" else "Resume ${p.timer.label}",
+                // Study sessions can't be paused; their controls open Study Mode (Strict Lock applies there).
+                primaryIcon = when {
+                    p.timer.isStudy -> R.drawable.ic_island_music
+                    p.timer.status == TimerStatus.RUNNING -> R.drawable.ic_island_pause
+                    else -> R.drawable.ic_island_play
+                },
+                primaryLabel = when {
+                    p.timer.isStudy -> "Open Study Mode"
+                    p.timer.status == TimerStatus.RUNNING -> "Pause ${p.timer.label}"
+                    else -> "Resume ${p.timer.label}"
+                },
                 secondaryEmoji = secondaryAudio?.let { if (it.playing) "${it.emoji}♪" else it.emoji },
                 secondaryIcon = secondaryAudio?.let { if (it.playing) R.drawable.ic_island_pause else R.drawable.ic_island_music },
                 secondaryLabel = secondaryAudio?.let { if (it.playing) "Pause ${it.title}" else "Play ${it.title}" },
@@ -158,7 +167,9 @@ object DynamicIsland {
     private object Controls : DynamicIslandWindow.Listener {
         override fun onPrimaryAction() {
             when (val p = model?.primary) {
-                is IslandActivity.Timer -> if (p.timer.status == TimerStatus.RUNNING) {
+                is IslandActivity.Timer -> if (p.timer.isStudy) {
+                    openStudy()
+                } else if (p.timer.status == TimerStatus.RUNNING) {
                     TimerEngine.pause(app, p.timer.id)
                 } else {
                     TimerEngine.resume(app, p.timer.id)
@@ -170,7 +181,7 @@ object DynamicIsland {
 
         override fun onStop() {
             when (val p = model?.primary) {
-                is IslandActivity.Timer -> TimerEngine.remove(app, p.timer.id)
+                is IslandActivity.Timer -> if (p.timer.isStudy) openStudy() else TimerEngine.remove(app, p.timer.id)
                 is IslandActivity.Audio -> CalmAudio.stop()
                 null -> Unit
             }
@@ -197,6 +208,14 @@ object DynamicIsland {
                 Intent(app, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(if (calm) CalmAudioService.EXTRA_OPEN_CALM else ClockActions.EXTRA_OPEN_CLOCK, true),
+            )
+        }
+
+        private fun openStudy() {
+            app.startActivity(
+                Intent(app, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_OPEN_STUDY, true),
             )
         }
 
