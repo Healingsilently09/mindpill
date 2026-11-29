@@ -32,6 +32,14 @@ object SurfaceIds {
 
     fun longVideoPlayerIds(): List<String> = youtubeLongPlayers.map { "${Platform.YOUTUBE.packageName}:id/$it" }
 
+    /** The video player views of Reels / Shorts (YouTube's is shared by all Shorts, beside the pager). */
+    private val reelPlayers: Map<Platform, List<String>> = mapOf(
+        Platform.INSTAGRAM to listOf("clips_video_container", "clips_media_component"),
+        Platform.YOUTUBE to listOf("reel_watch_player"),
+    )
+
+    fun playerIds(platform: Platform): List<String> = reelPlayers.getValue(platform).map { "${platform.packageName}:id/$it" }
+
     fun containerIds(platform: Platform): List<String> =
         reelContainers.getValue(platform).map { "${platform.packageName}:id/$it" }
 

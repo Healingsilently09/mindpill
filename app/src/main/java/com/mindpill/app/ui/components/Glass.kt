@@ -205,6 +205,7 @@ private val StrongBlur = 30.dp
 /** True while the device can render live blur; updates when the system toggles it. */
 @Composable
 fun rememberBlurAvailable(): Boolean {
+    if (!LIVE_BLUR_ENABLED) return false
     val context = LocalContext.current
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
     val lowRam = remember { context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true }
@@ -325,6 +326,15 @@ private fun Modifier.glassFinish(brushes: GlassBrushes, shape: Shape, rim: Dp = 
 @Composable
 fun Modifier.glassSource(state: HazeState?, layer: Float): Modifier =
     if (state != null && LocalGlassBlur.current.enabled) this.hazeSource(state, zIndex = layer) else this
+
+/**
+ * Live (real-time) Haze blur is switched off app-wide. Every glass surface draws its frosted
+ * tint instead: the same body, sheen and rim, with no backdrop sampling. Live blur recorded the
+ * content into extra graphics layers and re-blurred on GPU, and its per-frame allocations kept
+ * the garbage collector busy, which showed as stutter while scrolling on many phones. With this
+ * off, no Haze source or effect node is created at all (glass() and glassSource() check it).
+ */
+const val LIVE_BLUR_ENABLED = false
 
 /** Live-blur input resolution: a third of the pixels, plenty for a soft frosted blur. */
 internal const val LIVE_INPUT_SCALE = 0.35f

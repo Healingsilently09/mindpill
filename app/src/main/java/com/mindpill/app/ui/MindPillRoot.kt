@@ -1,5 +1,13 @@
 package com.mindpill.app.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import kotlinx.coroutines.delay
 import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -159,14 +167,64 @@ fun MindPillRoot(openClockRequest: Int = 0, openCalmRequest: Int = 0, openStudyR
           LocalBackdropHaze provides backdropHaze,
           LocalGlassLevel provides glassLevel,
       ) {
-        GlassBackground {
-            val loaded = settings ?: return@GlassBackground
-            val firstRun = remember { !loaded.onboardingDone }
-            CompositionLocalProvider(LocalLockPin provides loaded.lockPinHash) {
-                AppNavigation(firstRun, openClockRequest, openCalmRequest, openStudyRequest)
+        Box(Modifier.fillMaxSize()) {
+            GlassBackground {
+                val loaded = settings ?: return@GlassBackground
+                val firstRun = remember { !loaded.onboardingDone }
+                CompositionLocalProvider(LocalLockPin provides loaded.lockPinHash) {
+                    AppNavigation(firstRun, openClockRequest, openCalmRequest, openStudyRequest)
+                }
             }
+            // The app builds underneath while the splash shows, so it's ready when it lifts.
+            LaunchSplash()
         }
       }
+    }
+}
+
+/** How long the MindPill splash stays on screen at launch (then it fades out quickly). */
+private const val SPLASH_MS = 1_600L
+
+/**
+ * The MindPill splash: shown for [SPLASH_MS] when the app starts, then it fades away to what's
+ * underneath: on the very first launch that's setup, which opens with the optional Google
+ * sign-in; afterwards, the tabs. Shown once per launch (not again on rotation), and it takes no
+ * touches through to the screen below while visible.
+ */
+@Composable
+private fun LaunchSplash() {
+    var shown by rememberSaveable { mutableStateOf(true) }
+    if (!shown) return
+    var leaving by remember { mutableStateOf(false) }
+    var entered by remember { mutableStateOf(false) }
+    val alpha by animateFloatAsState(if (leaving) 0f else 1f, tween(260), label = "splash", finishedListener = { if (leaving) shown = false })
+    val logo by animateFloatAsState(if (entered) 1f else 0.86f, MindMotion.bouncy(), label = "logo")
+    LaunchedEffect(Unit) {
+        entered = true
+        delay(SPLASH_MS)
+        leaving = true
+    }
+    val p = MindColors
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { this.alpha = alpha }
+            .background(p.Background)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
+            .semantics { contentDescription = "MindPill" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(
+                painter = painterResource(com.mindpill.app.R.drawable.brain_happy),
+                contentDescription = null,
+                modifier = Modifier.size(128.dp).graphicsLayer { scaleX = logo; scaleY = logo },
+            )
+            Spacer(Modifier.height(18.dp))
+            Text("MindPill", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = p.TextPrimary)
+            Spacer(Modifier.height(6.dp))
+            Text("Scroll on purpose.", style = MaterialTheme.typography.bodyLarge, color = p.TextSecondary)
+        }
     }
 }
 
@@ -330,8 +388,8 @@ private fun PushedScreen(
 
 /**
  * The tabs as one swipeable pager: swipe the content, tap a tab, or drag along the tab bar.
- * The page on screen and its two neighbours are composed (so a swipe starts instantly); farther
- * tabs keep their scroll position and state saved by the pager, and view models are kept.
+ * Only the page on screen is composed; every other tab keeps its scroll position and state saved
+ * by the pager, and view models are kept, so coming back is instant.
  * Live blur pauses while the pager moves, so a swipe is pure GPU translation.
  */
 @Composable
@@ -358,10 +416,9 @@ private fun MainTabs(
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                // The neighbours stay composed and laid out, so a swipe never builds a whole
-                // screen on its first frame. Their idle loops stop (LocalPageVisible) and they
-                // feed no blur until they settle on screen.
-                beyondViewportPageCount = 1,
+                // Only the page on screen is composed: neighbours are built when a swipe starts
+                // and released when it ends, so hidden tabs hold no memory and run nothing.
+                beyondViewportPageCount = 0,
                 key = { Tab.entries[it].name },
             ) { page ->
                 val tab = Tab.entries[page]

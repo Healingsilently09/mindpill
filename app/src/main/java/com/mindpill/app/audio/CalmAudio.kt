@@ -68,7 +68,12 @@ data class CalmState(
     val toneVolume: Float = 0.5f,
     val natureVolume: Float = 0.7f,
     val playing: Boolean = false,
+    /** When the sleep timer stops playback (wall clock), while playing; null when off or paused. */
     val sleepEndsAt: Long? = null,
+    /** The sleep timer's full length (null: no timer). The Calm timeline runs over this. */
+    val sleepDurationMs: Long? = null,
+    /** Time left on the sleep timer while paused (the timer pauses with the sound). */
+    val sleepLeftMs: Long? = null,
     /** True after Pause (sounds kept, ready to resume); false after Stop or before playing. */
     val paused: Boolean = false,
 ) {
@@ -84,12 +89,67 @@ data class CalmState(
  * pause, seek, track change, loop wrap); readers extrapolate from [at] (elapsed realtime) while
  * [playing], exactly like a MediaSession playback state, so nothing polls the player.
  */
-data class TrackProgress(val positionMs: Long, val durationMs: Long, val at: Long, val playing: Boolean) {
-    fun positionAt(elapsedNow: Long): Long =
-        if (!playing || durationMs <= 0) positionMs
-        else (positionMs + (elapsedNow - at)).mod(durationMs)
+data class TrackProgress(
+    val positionMs: Long,
+    val durationMs: Long,
+    val at: Long,
+    val playing: Boolean,
+    /** A loop wraps round; a sleep-timer timeline stops at its end. */
+    val looping: Boolean = true,
+) {
+    fun positionAt(elapsedNow: Long): Long = when {
+        !playing || durationMs <= 0 -> positionMs
+        looping -> (positionMs + (elapsedNow - at)).mod(durationMs)
+        else -> (positionMs + (elapsedNow - at)).coerceIn(0, durationMs)
+    }
 
     fun fractionAt(elapsedNow: Long): Float = if (durationMs <= 0) 0f else positionAt(elapsedNow).toFloat() / durationMs
+}
+
+/**
+ * The sleep timer as the Calm timeline. With a timer set, the duration shown everywhere (media
+ * session, notification, Dynamic Island, Calm screen) is the timer's length and the position is
+ * the time already played; seeking moves when it stops. The timer pauses with the sound, so a
+ * paused mix is never stopped behind your back, and resumes where it was. Pure, unit-tested.
+ */
+object SleepClock {
+    fun set(s: CalmState, nowMs: Long, minutes: Int?): CalmState {
+        val length = minutes?.takeIf { it > 0 }?.let { it * 60_000L } ?: return s.copy(sleepEndsAt = null, sleepDurationMs = null, sleepLeftMs = null)
+        return if (s.playing) s.copy(sleepEndsAt = nowMs + length, sleepDurationMs = length, sleepLeftMs = null)
+        else s.copy(sleepEndsAt = null, sleepDurationMs = length, sleepLeftMs = length)
+    }
+
+    fun pause(s: CalmState, nowMs: Long): CalmState =
+        s.sleepEndsAt?.let { s.copy(sleepEndsAt = null, sleepLeftMs = (it - nowMs).coerceAtLeast(0)) } ?: s
+
+    fun resume(s: CalmState, nowMs: Long): CalmState =
+        s.sleepLeftMs?.let { s.copy(sleepEndsAt = nowMs + it, sleepLeftMs = null) } ?: s
+
+    fun clear(s: CalmState): CalmState = s.copy(sleepEndsAt = null, sleepDurationMs = null, sleepLeftMs = null)
+
+    /** Scrub the timeline: [positionMs] played, so it stops after the rest (and always fades out). */
+    fun seek(s: CalmState, nowMs: Long, positionMs: Long): CalmState {
+        val length = s.sleepDurationMs ?: return s
+        val position = positionMs.coerceIn(0, (length - SleepTimer.FADE_MS).coerceAtLeast(0))
+        val left = length - position
+        return if (s.sleepEndsAt != null) s.copy(sleepEndsAt = nowMs + left) else s.copy(sleepLeftMs = left)
+    }
+
+    fun leftMs(s: CalmState, nowMs: Long): Long? =
+        s.sleepEndsAt?.let { (it - nowMs).coerceAtLeast(0) } ?: s.sleepLeftMs
+
+    /** The timer's timeline (null without a timer), anchored at [elapsedNow] like a playback state. */
+    fun progress(s: CalmState, nowMs: Long, elapsedNow: Long): TrackProgress? {
+        val length = s.sleepDurationMs ?: return null
+        val left = leftMs(s, nowMs) ?: return null
+        return TrackProgress(
+            positionMs = (length - left).coerceIn(0, length),
+            durationMs = length,
+            at = elapsedNow,
+            playing = s.playing && s.sleepEndsAt != null,
+            looping = false,
+        )
+    }
 }
 
 /** Controller the UI talks to; [CalmAudioService] reacts to [state] (event-driven, no polling). */
@@ -107,7 +167,7 @@ object CalmAudio {
             SoundLayer.TONE -> s.copy(tone = if (s.tone == sound) null else sound)
             SoundLayer.NATURE -> s.copy(nature = if (s.nature == sound) null else sound)
         }
-        set(next.copy(playing = next.hasSound, paused = false, sleepEndsAt = if (next.hasSound) next.sleepEndsAt else null))
+        set(next.copy(playing = next.hasSound, paused = false).let { if (it.hasSound) it else SleepClock.clear(it) })
         if (next.hasSound) startService(context)
     }
 
@@ -134,7 +194,7 @@ object CalmAudio {
     }
 
     fun stop() {
-        set(_state.value.copy(playing = false, paused = false, sleepEndsAt = null))
+        set(SleepClock.clear(_state.value.copy(playing = false, paused = false)))
     }
 
     private val _progress = MutableStateFlow<TrackProgress?>(null)
@@ -149,9 +209,14 @@ object CalmAudio {
     private val _seeks = MutableSharedFlow<Long>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     internal val seeks: SharedFlow<Long> = _seeks.asSharedFlow()
 
-    /** Scrub within the current nature loop. */
+    /**
+     * Scrub the timeline: with a sleep timer, that's the timer (when it stops); otherwise the
+     * position within the current nature loop.
+     */
     fun seekTo(positionMs: Long) {
-        _seeks.tryEmit(positionMs.coerceAtLeast(0))
+        val s = _state.value
+        if (s.sleepDurationMs != null) set(SleepClock.seek(s, System.currentTimeMillis(), positionMs))
+        else _seeks.tryEmit(positionMs.coerceAtLeast(0))
     }
 
     /**
@@ -179,7 +244,7 @@ object CalmAudio {
     }
 
     fun setSleepTimer(minutes: Int?) {
-        set(_state.value.copy(sleepEndsAt = SleepTimer.endsAt(System.currentTimeMillis(), minutes)))
+        set(SleepClock.set(_state.value, System.currentTimeMillis(), minutes))
     }
 
     /** The chosen mix, sealed with the Keystore master key (older plain SharedPreferences moved in once). */
@@ -187,8 +252,15 @@ object CalmAudio {
     private val saver = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     /** Every change goes through here; the chosen mix and volumes are saved (playback isn't resumed). */
-    private fun set(next: CalmState) {
+    private fun set(requested: CalmState) {
         val before = _state.value
+        // The sleep timer runs only while the sound plays: it pauses and resumes with it.
+        val now = System.currentTimeMillis()
+        val next = when {
+            requested.playing && !before.playing -> SleepClock.resume(requested, now)
+            !requested.playing && before.playing -> SleepClock.pause(requested, now)
+            else -> requested
+        }
         _state.value = next
         // Once the mix is changed by hand, a late background restore must not undo it.
         if (next.tone != before.tone || next.nature != before.nature || next.toneVolume != before.toneVolume || next.natureVolume != before.natureVolume) {
@@ -601,8 +673,16 @@ class CalmAudioService : Service() {
         syncSession(s)
     }
 
-    /** Current loop position for the island, media session and notification (no polling). */
+    /**
+     * The timeline for the island, media session and notification (no polling): the sleep timer
+     * when one is set (duration = its length, seek = when it stops), else the nature loop.
+     */
     private fun publishProgress(playing: Boolean) {
+        val s = CalmAudio.state.value
+        SleepClock.progress(s, System.currentTimeMillis(), SystemClock.elapsedRealtime())?.let {
+            CalmAudio.publishProgress(it)
+            return
+        }
         val p = naturePlayer
         val duration = p?.durationMs
         val position = p?.positionMs

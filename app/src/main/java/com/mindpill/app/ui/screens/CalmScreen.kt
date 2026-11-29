@@ -68,21 +68,23 @@ private fun SleepTimerCard(s: CalmState) {
     MindCard {
         SectionLabel("Sleep timer")
         val options = listOf<Int?>(null) + SleepTimer.OPTIONS_MINUTES
-        val selectedMinutes = remember(s.sleepEndsAt) {
-            s.sleepEndsAt?.let { ends -> SleepTimer.OPTIONS_MINUTES.minByOrNull { kotlin.math.abs(it * 60_000L - (ends - System.currentTimeMillis())) } }
-        }
+        // The chosen length (the timer's own duration, not an estimate from the time left).
+        val selectedMinutes = s.sleepDurationMs?.let { (it / 60_000L).toInt() }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             options.forEach { m ->
                 FilterChip(
-                    selected = if (m == null) s.sleepEndsAt == null else selectedMinutes == m,
+                    selected = selectedMinutes == m,
                     onClick = { CalmAudio.setSleepTimer(m) },
                     label = { Text(m?.let { "${it}m" } ?: "Off") },
                 )
             }
         }
         Text(
-            s.sleepEndsAt?.let { "Fades out and stops at ${Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(STOP_TIME)}" }
-                ?: "Plays until you stop it",
+            when {
+                s.sleepEndsAt != null -> "Fades out and stops at ${Instant.ofEpochMilli(s.sleepEndsAt).atZone(ZoneId.systemDefault()).format(STOP_TIME)}"
+                s.sleepLeftMs != null -> "${(s.sleepLeftMs + 59_999) / 60_000} min left · counts down while playing"
+                else -> "Plays until you stop it"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MindColors.TextSecondary,
         )

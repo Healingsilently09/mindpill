@@ -83,10 +83,20 @@ class MindPillAccessibilityService : AccessibilityService() {
     private val cardBudget = FrameBudget(perFrame = NODES_PER_FRAME, clock = SystemClock::uptimeMillis)
     private val shieldBudget = FrameBudget(perFrame = NODES_PER_FRAME, clock = SystemClock::uptimeMillis)
 
-    /** Settled swipes, processed strictly in order (card read in the background, counted on main). */
-    private val settles = Channel<Settle>(Channel.UNLIMITED)
+    /**
+     * Everything that changes the swipe counter, strictly in the order it happened: scrolls (a
+     * settled one waits for its card to be read in the background), leaving the feed, leaving the
+     * app. Before, mid-swipe events and app exits ran at once while a settled card was still being
+     * read, so they could overtake it and the counter saw the swipes out of order.
+     */
+    private val counterOps = Channel<CounterOp>(Channel.UNLIMITED)
 
-    private class Settle(val platform: Platform, val from: Int, val to: Int, val at: Long, val source: AccessibilityNodeInfo)
+    private sealed interface CounterOp {
+        /** [source] is the settled pager (its card is read first); null for in-flight events. */
+        class Scroll(val platform: Platform, val from: Int, val to: Int, val at: Long, val source: AccessibilityNodeInfo?) : CounterOp
+        class SurfaceLeft(val platform: Platform, val at: Long) : CounterOp
+        class AppExit(val platform: Platform) : CounterOp
+    }
 
     /** A new reel whose player wasn't attached yet when it settled: looked at again shortly. */
     private class Pending(val id: Long, val platform: Platform, val at: Long, val source: AccessibilityNodeInfo)
@@ -162,7 +172,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         container = appContainer
         overlay = BlockOverlayController(this)
-        scope.launch { processSettles() }
+        scope.launch { processCounterOps() }
         scope.launch { writeReels() }
         LiveState.accessibilityConnected.value = true
         screenOn = getSystemService(PowerManager::class.java)?.isInteractive ?: true
@@ -210,7 +220,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         val platform = Platform.fromPackage(pkg)
         if (platform != null && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             // Switched straight from one social app to the other: the first one was left.
-            foregroundSocial?.takeIf { it != platform }?.let(swipeCounter::onAppExit)
+            foregroundSocial?.takeIf { it != platform }?.let { counterOps.trySend(CounterOp.AppExit(it)) }
             foregroundSocial = platform
         }
         if (platform != null) {
@@ -226,7 +236,7 @@ class MindPillAccessibilityService : AccessibilityService() {
             // Home or another app: the next visit is a new session (feeds reload and re-index).
             // System sheets on top of the app (share chooser, permission prompts) are not an exit.
             if (pkg !in SYSTEM_SHEETS) {
-                foregroundSocial?.let(swipeCounter::onAppExit)
+                foregroundSocial?.let { counterOps.trySend(CounterOp.AppExit(it)) }
                 foregroundSocial = null
                 saveSwipeMemorySoon()
             }
@@ -266,12 +276,12 @@ class MindPillAccessibilityService : AccessibilityService() {
                 if (!settled || source == null) {
                     // Mid-swipe (or no node): nothing to identify; the counter just tracks the motion.
                     source?.recycleCompat()
-                    if (swipeCounter.onScroll(platform, from, to, now)) onReelCounted(platform, now)
+                    counterOps.trySend(CounterOp.Scroll(platform, from, to, now, source = null))
                     return
                 }
                 // Settled on a reel: its card is read in the background (budgeted), then counted
                 // here on the main thread, in the order the swipes happened.
-                settles.trySend(Settle(platform, from, to, now, source))
+                counterOps.trySend(CounterOp.Scroll(platform, from, to, now, source))
             }
             // Content changes are noisy; they only schedule one throttled surface check.
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -279,17 +289,29 @@ class MindPillAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Reads each settled card off the main thread, then counts it on main (in order). */
-    private suspend fun processSettles() {
-        for (settle in settles) {
-            val card = withContext(nodeDispatcher) {
-                runCatching { visibleCardTexts(settle.source, cardBudget) }.getOrDefault(CardTexts(emptyList(), emptyList(), hasVideo = false))
+    /** Applies [counterOps] in order; a settled card is read off the main thread first. */
+    private suspend fun processCounterOps() {
+        for (op in counterOps) {
+            when (op) {
+                is CounterOp.SurfaceLeft -> swipeCounter.onSurfaceLeft(op.platform, op.at)
+                is CounterOp.AppExit -> swipeCounter.onAppExit(op.platform)
+                is CounterOp.Scroll -> {
+                    val source = op.source
+                    if (source == null) {
+                        if (swipeCounter.onScroll(op.platform, op.from, op.to, op.at)) onReelCounted(op.platform, op.at)
+                    } else {
+                        val card = withContext(nodeDispatcher) {
+                            runCatching { visibleCardTexts(source, cardBudget, platform = op.platform) }
+                                .getOrDefault(CardTexts(emptyList(), emptyList(), hasVideo = false))
+                        }
+                        onSettled(op, source, card)
+                    }
+                }
             }
-            onSettled(settle, card)
         }
     }
 
-    private fun onSettled(settle: Settle, card: CardTexts) {
+    private fun onSettled(settle: CounterOp.Scroll, source: AccessibilityNodeInfo, card: CardTexts) {
         val platform = settle.platform
         // A previous card still waiting for its second look: you moved on, so it counts.
         resolvePending(superseded = true)
@@ -298,21 +320,21 @@ class MindPillAccessibilityService : AccessibilityService() {
         val isNew = swipeCounter.onScroll(platform, settle.from, settle.to, settle.at, ReelFingerprint.of(card.content), countable = !ad)
         saveSwipeMemorySoon()
         if (!isNew) {
-            settle.source.recycleCompat()
+            source.recycleCompat()
             return
         }
         // Photo posts never count either: only a card with a video player is a reel you watched.
         when (videoGate.firstLook(platform, card.hasVideo)) {
             VideoGate.Verdict.RECHECK -> {
-                val p = Pending(++pendingIds, platform, settle.at, settle.source)
+                val p = Pending(++pendingIds, platform, settle.at, source)
                 pending = p
                 recheck(p, attempt = 1)
             }
             VideoGate.Verdict.VIDEO -> {
-                settle.source.recycleCompat()
+                source.recycleCompat()
                 onReelCounted(platform, settle.at)
             }
-            VideoGate.Verdict.NOT_VIDEO -> settle.source.recycleCompat()
+            VideoGate.Verdict.NOT_VIDEO -> source.recycleCompat()
         }
     }
 
@@ -322,7 +344,7 @@ class MindPillAccessibilityService : AccessibilityService() {
             delay(if (attempt == 1) RECHECK_FIRST_MS else RECHECK_LAST_MS - RECHECK_FIRST_MS)
             if (pending?.id != p.id) return@launch
             val hasVideo = withContext(nodeDispatcher) {
-                runCatching { p.source.refresh() && visibleCardTexts(p.source, cardBudget, videoOnly = true).hasVideo }.getOrDefault(false)
+                runCatching { p.source.refresh() && visibleCardTexts(p.source, cardBudget, videoOnly = true, platform = p.platform).hasVideo }.getOrDefault(false)
             }
             if (pending?.id != p.id) return@launch
             when (videoGate.recheck(p.platform, hasVideo, last = attempt >= 2)) {
@@ -396,7 +418,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         if (platform == surface) return
         // Keep the feed's memory: a comment sheet or a quick app switch must not let reels you
         // already saw count again when you come back.
-        surface?.let { swipeCounter.onSurfaceLeft(it, System.currentTimeMillis()) }
+        surface?.let { counterOps.trySend(CounterOp.SurfaceLeft(it, System.currentTimeMillis())) }
         saveSwipeMemorySoon()
         surface = platform
         watchTracker.update(platform, System.currentTimeMillis())?.let(::saveWatch)
@@ -467,7 +489,12 @@ class MindPillAccessibilityService : AccessibilityService() {
      * fetch takes one unit of [budget] (at most [NODES_PER_FRAME] per frame, then it waits for the
      * next frame). [videoOnly]: just look for the player (a second look at a pending card).
      */
-    private suspend fun visibleCardTexts(pager: AccessibilityNodeInfo, budget: FrameBudget, videoOnly: Boolean = false): CardTexts {
+    private suspend fun visibleCardTexts(
+        pager: AccessibilityNodeInfo,
+        budget: FrameBudget,
+        videoOnly: Boolean = false,
+        platform: Platform? = null,
+    ): CardTexts {
         val bounds = Rect()
         var card: AccessibilityNodeInfo? = null
         var bestArea = 0
@@ -518,7 +545,42 @@ class MindPillAccessibilityService : AccessibilityService() {
         } finally {
             while (queue.isNotEmpty()) queue.poll()?.recycleCompat()
         }
+        if (!hasVideo && platform != null) hasVideo = siblingPlayerVisible(pager, platform, budget)
         return CardTexts(out, all, hasVideo)
+    }
+
+    /**
+     * YouTube draws every Short in one shared player (reel_watch_player) that sits *next to* the
+     * pager, not inside each card, and Instagram does the same in some versions. Looking only
+     * inside the card missed it, so Shorts looked like photo posts and the count froze. This looks
+     * for a visible known player id around the pager (two levels up), then at the pager's direct
+     * siblings for a video surface. A handful of budgeted fetches.
+     */
+    private suspend fun siblingPlayerVisible(pager: AccessibilityNodeInfo, platform: Platform, budget: FrameBudget): Boolean {
+        budget.await()
+        val parent = pager.parent ?: return false
+        budget.await()
+        val around = parent.parent ?: parent
+        try {
+            for (id in SurfaceIds.playerIds(platform)) {
+                budget.await()
+                if (around.findAccessibilityNodeInfosByViewId(id).anyThenRecycle { it.isVisibleToUser }) return true
+            }
+            budget.await()
+            for (i in 0 until parent.childCount.coerceAtMost(MAX_SIBLINGS)) {
+                budget.await()
+                val sibling = parent.getChild(i) ?: continue
+                try {
+                    if (sibling.isVisibleToUser && ReelCardClassifier.isVideoSurface(sibling.className?.toString(), sibling.viewIdResourceName)) return true
+                } finally {
+                    sibling.recycleCompat()
+                }
+            }
+            return false
+        } finally {
+            if (around !== parent) around.recycleCompat()
+            parent.recycleCompat()
+        }
     }
 
     // ---- Swipe memory across restarts --------------------------------------------------------
@@ -850,6 +912,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val MAX_PARENT_DEPTH = 8
         /** Node fetches per display frame while reading a card or scanning for the Shield. */
         const val NODES_PER_FRAME = 35
+        const val MAX_SIBLINGS = 8
         const val RECHECK_FIRST_MS = 300L
         const val RECHECK_LAST_MS = 700L
         const val WRITE_BATCH_MS = 250L
