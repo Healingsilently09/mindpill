@@ -10,6 +10,7 @@ import com.mindpill.app.domain.BlockDecision
 import com.mindpill.app.domain.Platform
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -129,7 +130,7 @@ fun BlocksScreen(onSettings: () -> Unit, onOpenStudy: () -> Unit = {}) {
         item("study") {
             MindCard(Modifier.clip(CardShape).clickable(onClickLabel = "Open Study Mode", onClick = onOpenStudy)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.MenuBook, null, tint = MindColors.Accent)
+                    Icon(Icons.AutoMirrored.Rounded.MenuBook, null, tint = MindColors.Accent)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Focus schedules & study sessions", style = MaterialTheme.typography.titleMedium)

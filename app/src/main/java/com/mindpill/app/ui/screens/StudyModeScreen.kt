@@ -17,7 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -138,7 +138,7 @@ fun StudyModeScreen(onSettings: () -> Unit) {
                     )
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = { TimerEngine.startStudy(context, label, emoji, minutes) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                        Icon(Icons.Rounded.MenuBook, null)
+                        Icon(Icons.AutoMirrored.Rounded.MenuBook, null)
                         Spacer(Modifier.width(8.dp))
                         Text("Start ${minutes}-minute session")
                     }

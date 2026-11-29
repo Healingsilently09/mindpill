@@ -40,6 +40,7 @@ import com.mindpill.app.domain.clock.TimerBoard
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.mindpill.app.widget.MindPillWidgetProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -99,7 +100,7 @@ class MindPillAccessibilityService : AccessibilityService() {
     }
 
     /** A new reel whose player wasn't attached yet when it settled: looked at again shortly. */
-    private class Pending(val id: Long, val platform: Platform, val at: Long, val source: AccessibilityNodeInfo)
+    private class Pending(val id: Long, val platform: Platform, val index: Int, val at: Long, val source: AccessibilityNodeInfo)
     private var pending: Pending? = null
     private var pendingIds = 0L
 
@@ -301,8 +302,14 @@ class MindPillAccessibilityService : AccessibilityService() {
                         if (swipeCounter.onScroll(op.platform, op.from, op.to, op.at)) onReelCounted(op.platform, op.at)
                     } else {
                         val card = withContext(nodeDispatcher) {
-                            runCatching { visibleCardTexts(source, cardBudget, platform = op.platform) }
-                                .getOrDefault(CardTexts(emptyList(), emptyList(), hasVideo = false))
+                            try {
+                                visibleCardTexts(source, cardBudget, platform = op.platform)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // The app changed its views mid-read: count by position only.
+                                CardTexts(emptyList(), emptyList(), hasVideo = false)
+                            }
                         }
                         onSettled(op, source, card)
                     }
@@ -313,8 +320,11 @@ class MindPillAccessibilityService : AccessibilityService() {
 
     private fun onSettled(settle: CounterOp.Scroll, source: AccessibilityNodeInfo, card: CardTexts) {
         val platform = settle.platform
-        // A previous card still waiting for its second look: you moved on, so it counts.
-        resolvePending(superseded = true)
+        // A previous card still waiting for its second look: if you moved on to another reel, it
+        // counts. Apps send several settled events for the same reel; those don't resolve it.
+        val index = if (settle.from >= 0) settle.from else settle.to
+        val waiting = pending
+        if (waiting != null && (waiting.platform != platform || waiting.index != index)) resolvePending(superseded = true)
         // Ads keep their place in the feed (so the steps around them stay right) but never count.
         val ad = ReelCardClassifier.isAd(card.all)
         val isNew = swipeCounter.onScroll(platform, settle.from, settle.to, settle.at, ReelFingerprint.of(card.content), countable = !ad)
@@ -326,7 +336,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         // Photo posts never count either: only a card with a video player is a reel you watched.
         when (videoGate.firstLook(platform, card.hasVideo)) {
             VideoGate.Verdict.RECHECK -> {
-                val p = Pending(++pendingIds, platform, settle.at, source)
+                val p = Pending(++pendingIds, platform, index, settle.at, source)
                 pending = p
                 recheck(p, attempt = 1)
             }
@@ -364,8 +374,12 @@ class MindPillAccessibilityService : AccessibilityService() {
         if (superseded && videoGate.superseded(p.platform) == VideoGate.Verdict.VIDEO) onReelCounted(p.platform, p.at)
     }
 
+    /**
+     * Forgets the pending card. Its node is deliberately not recycled: a second look may be reading
+     * it on the node thread right now, and recycling it (Android 12 and older) could hand that
+     * read a reused node or crash it. The garbage collector frees it instead.
+     */
     private fun clearPending() {
-        pending?.source?.recycleCompat()
         pending = null
     }
 

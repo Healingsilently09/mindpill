@@ -46,7 +46,7 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.Icon
@@ -129,7 +129,7 @@ import kotlinx.coroutines.launch
 /** The tabs, in bar order. */
 private enum class Tab(val label: String, val icon: ImageVector) {
     TODAY("Today", Icons.Rounded.Today),
-    STUDY("Study", Icons.Rounded.MenuBook),
+    STUDY("Study", Icons.AutoMirrored.Rounded.MenuBook),
     BLOCK("Block", Icons.Rounded.Lock),
     CLOCK("Clock", Icons.Rounded.Alarm),
     CALM("Calm", Icons.Rounded.Spa),
