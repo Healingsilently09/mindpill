@@ -1,22 +1,16 @@
 package com.mindpill.app.account
 
-import android.app.Activity
 import android.content.Context
 import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
-import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -25,7 +19,6 @@ import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -42,7 +35,7 @@ internal suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine 
  * release build, so they can't be matched by name).
  */
 internal fun firebaseError(e: Exception): Exception = when (e) {
-    is FirebaseAuthInvalidCredentialsException -> UserFacingException(AuthErrors.WRONG_CODE)
+    is FirebaseAuthInvalidCredentialsException -> UserFacingException(AuthErrors.EXPIRED)
     is FirebaseAuthUserCollisionException -> UserFacingException(AuthErrors.ALREADY_LINKED)
     is FirebaseTooManyRequestsException -> UserFacingException(AuthErrors.TOO_MANY)
     is FirebaseNetworkException -> UserFacingException(AuthErrors.OFFLINE)
@@ -88,51 +81,12 @@ class FirebaseAuthBackend(private val context: Context) : AuthBackend {
     override suspend fun signInWithGoogle(idToken: String): AccountUser =
         auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).awaitResult().user!!.toAccount()
 
-    override suspend fun startPhone(activity: Activity, phoneNumber: String): PhoneStart = suspendCancellableCoroutine { cont ->
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                if (cont.isActive) cont.resume(PhoneStart.AutoVerified(credential))
-            }
-
-            override fun onVerificationFailed(e: FirebaseException) {
-                if (cont.isActive) cont.resumeWithException(firebaseError(e))
-            }
-
-            override fun onCodeSent(verificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
-                if (cont.isActive) cont.resume(PhoneStart.CodeSent(verificationId))
-            }
-        }
-        PhoneAuthProvider.verifyPhoneNumber(
-            PhoneAuthOptions.newBuilder(auth)
-                .setPhoneNumber(phoneNumber)
-                .setTimeout(60L, TimeUnit.SECONDS)
-                .setActivity(activity)
-                .setCallbacks(callbacks)
-                .build(),
-        )
+    override suspend fun linkGoogle(idToken: String): AccountUser {
+        val user = auth.currentUser ?: throw IllegalStateException("Sign in first")
+        return user.linkWithCredential(GoogleAuthProvider.getCredential(idToken, null)).awaitResult().user!!.toAccount()
     }
-
-    override suspend fun signInWithPhone(verificationId: String, code: String): AccountUser =
-        signIn(PhoneAuthProvider.getCredential(verificationId, code))
-
-    override suspend fun signInWithPhoneCredential(credential: Any): AccountUser = signIn(credential as AuthCredential)
-
-    override suspend fun linkGoogle(idToken: String): AccountUser = link(GoogleAuthProvider.getCredential(idToken, null))
-
-    override suspend fun linkPhone(verificationId: String, code: String): AccountUser =
-        link(PhoneAuthProvider.getCredential(verificationId, code))
-
-    override suspend fun linkPhoneCredential(credential: Any): AccountUser = link(credential as AuthCredential)
 
     override fun signOut() = auth.signOut()
-
-    private suspend fun signIn(credential: AuthCredential): AccountUser =
-        auth.signInWithCredential(credential).awaitResult().user!!.toAccount()
-
-    private suspend fun link(credential: AuthCredential): AccountUser {
-        val user = auth.currentUser ?: throw IllegalStateException("Sign in first")
-        return user.linkWithCredential(credential).awaitResult().user!!.toAccount()
-    }
 
     private fun FirebaseUser.toAccount(): AccountUser {
         val ids = providerData.map { it.providerId }.toSet()
@@ -140,11 +94,7 @@ class FirebaseAuthBackend(private val context: Context) : AuthBackend {
             uid = uid,
             displayName = displayName,
             email = email,
-            phone = phoneNumber?.takeIf { it.isNotBlank() },
-            providers = buildSet {
-                if (GoogleAuthProvider.PROVIDER_ID in ids) add(Provider.GOOGLE)
-                if (PhoneAuthProvider.PROVIDER_ID in ids) add(Provider.PHONE)
-            },
+            providers = if (GoogleAuthProvider.PROVIDER_ID in ids) setOf(Provider.GOOGLE) else emptySet(),
         )
     }
 }
@@ -152,9 +102,9 @@ class FirebaseAuthBackend(private val context: Context) : AuthBackend {
 // ---- Profiles --------------------------------------------------------------------------------
 
 /**
- * The account's profile document holds no personal data: only which sign-in methods are linked
- * and when. Name, email and phone number stay with Firebase Authentication (needed to sign in)
- * and on this phone; they are never copied into the database.
+ * The account's profile document holds no personal data: only the sign-in method and when.
+ * Name and email stay with Firebase Authentication (needed to sign in) and on this phone; they
+ * are never copied into the database.
  */
 class FirestoreUserRepository : UserRepository {
     private fun doc(uid: String) = FirebaseFirestore.getInstance().collection("users").document(uid)
@@ -166,7 +116,7 @@ class FirestoreUserRepository : UserRepository {
                 "providers" to profile.providers.map { it.name },
                 "createdAt" to profile.createdAt,
                 "updatedAt" to profile.updatedAt,
-                // Removes the personal fields an earlier version wrote.
+                // Removes the personal fields an earlier version wrote (phone: from SMS sign-in).
                 "displayName" to FieldValue.delete(),
                 "email" to FieldValue.delete(),
                 "phone" to FieldValue.delete(),
@@ -180,9 +130,6 @@ class FirestoreUserRepository : UserRepository {
         if (!snap.exists()) return null
         return UserProfile(
             uid = uid,
-            displayName = null,
-            email = null,
-            phone = null,
             providers = (snap.get("providers") as? List<*>).orEmpty().mapNotNull { p -> Provider.entries.firstOrNull { it.name == p } }.toSet(),
             createdAt = snap.getLong("createdAt") ?: 0L,
             updatedAt = snap.getLong("updatedAt") ?: 0L,

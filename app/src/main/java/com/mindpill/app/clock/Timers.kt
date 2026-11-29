@@ -53,19 +53,36 @@ object TimerEngine {
 
     private fun now() = System.currentTimeMillis()
 
+    /** True once the saved timers are in memory (main thread). */
+    private var restored = false
+
     /**
-     * Loads the timers saved before the app was closed or killed, then re-arms the next wake-up.
-     * Called from Application.onCreate (a tiny file), before any alarm broadcast is handled, so a
-     * timer that finishes while MindPill is gone still completes and chimes.
+     * The timers saved before the app was closed or killed. Decrypting the file is slow-ish (it
+     * may wake the Keystore), so Application.onCreate reads it on a background thread and hands
+     * it to [applyRestored]; anything that touches the timers first calls [ensureRestored].
      */
-    fun restore(context: Context) {
+    fun readSaved(context: Context): List<HabitTimer> =
+        runCatching { SecureFile(context.applicationContext, FILE).readText()?.let(TimerCodec::decode) }.getOrNull().orEmpty()
+
+    /** Installs the saved timers and re-arms the next wake-up (once; main thread). */
+    fun applyRestored(context: Context, saved: List<HabitTimer>) {
+        if (restored) return
+        restored = true
         val app = context.applicationContext
-        val file = SecureFile(app, "timers.txt").also { store = it }
-        val saved = runCatching { file.readText()?.let(TimerCodec::decode) ?: emptyList() }.getOrDefault(emptyList())
+        store = SecureFile(app, FILE)
         if (saved.isEmpty()) return
         _timers.value = saved
         nextId = saved.maxOf { it.id } + 1
         sync(app)
+    }
+
+    /**
+     * Makes sure the saved timers are loaded before they're used or changed: a no-op normally,
+     * a quick synchronous read when, say, a timer's wake-up starts the process before the
+     * background read has landed (so a finished timer still chimes and nothing is overwritten).
+     */
+    fun ensureRestored(context: Context) {
+        if (!restored) applyRestored(context, readSaved(context))
     }
 
     private fun persist() {
@@ -73,6 +90,8 @@ object TimerEngine {
         val text = TimerCodec.encode(_timers.value)
         runCatching { if (text.isEmpty()) file.delete() else file.writeText(text) }
     }
+
+    private const val FILE = "timers.txt"
 
     fun start(context: Context, label: String, emoji: String, durationMs: Long) =
         update(context) { it + HabitTimer(nextId++, label, emoji, durationMs).start(now()) }
@@ -92,6 +111,7 @@ object TimerEngine {
      * time; returns false if a session is already running.
      */
     fun startStudy(context: Context, label: String, emoji: String, minutes: Int): Boolean {
+        ensureRestored(context)
         if (studySession() != null) return false
         val ms = minutes.coerceIn(StudyPresets.MIN_MINUTES, StudyPresets.MAX_MINUTES) * 60_000L
         update(context) { list -> list.filterNot { it.isStudy } + HabitTimer(nextId++, label, emoji, ms, kind = TimerKind.STUDY).start(now()) }
@@ -100,6 +120,7 @@ object TimerEngine {
     fun reset(context: Context, id: Long) = mutate(context, id) { if (it.isStudy) it else it.reset() }
 
     fun remove(context: Context, id: Long) {
+        ensureRestored(context)
         // Ending a study session early still logs the minutes actually studied.
         _timers.value.firstOrNull { it.id == id && it.isStudy && it.status == TimerStatus.RUNNING }?.let { t ->
             StudyLog.add(context, ((t.durationMs - t.remaining(now())) / 60_000L).toInt())
@@ -110,6 +131,7 @@ object TimerEngine {
 
     /** Called from the completion wake-up: finishes due timers, chimes, re-arms for the next. */
     fun onDue(context: Context) {
+        ensureRestored(context)
         val (updated, finished) = TimerBoard.completeDue(_timers.value, now())
         _timers.value = updated
         finished.forEach { t ->
@@ -123,6 +145,7 @@ object TimerEngine {
         update(context) { list -> list.map { if (it.id == id) f(it) else it } }
 
     private fun update(context: Context, f: (List<HabitTimer>) -> List<HabitTimer>) {
+        ensureRestored(context)
         _timers.value = f(_timers.value)
         sync(context)
     }
@@ -265,20 +288,40 @@ object StudyLog {
     private val _entries = MutableStateFlow<List<StudyEntry>>(emptyList())
     val entries: StateFlow<List<StudyEntry>> = _entries.asStateFlow()
 
-    /** Sealed with the Keystore master key; the plain SharedPreferences copy of older versions is moved in once. */
-    fun restore(context: Context) {
+    private var restored = false
+
+    /**
+     * The saved log, decrypted (any thread; Application.onCreate reads it in the background).
+     * The plain SharedPreferences copy older versions kept is moved into the sealed file once.
+     */
+    fun readSaved(context: Context): List<StudyEntry> {
         val app = context.applicationContext
         val file = SecureFile(app, FILE)
-        val legacy = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-        val text = runCatching { file.readText() }.getOrNull() ?: legacy.getString(KEY, null)?.also { old ->
-            runCatching { file.writeText(old) }.onSuccess { legacy.edit().clear().commit(); app.deleteSharedPreferences(LEGACY_PREFS) }
-        }.orEmpty()
-        _entries.value = StudyStats.decode(text)
+        val text = runCatching { file.readText() }.getOrNull() ?: run {
+            val legacy = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+            legacy.getString(KEY, null)?.also { old ->
+                runCatching { file.writeText(old) }.onSuccess { legacy.edit().clear().commit(); app.deleteSharedPreferences(LEGACY_PREFS) }
+            }
+        }
+        return StudyStats.decode(text.orEmpty())
+    }
+
+    /** Installs the saved log (once; main thread). */
+    fun applyRestored(entries: List<StudyEntry>) {
+        if (restored) return
+        restored = true
+        _entries.value = entries
+    }
+
+    /** Loads the log now if the background read hasn't landed yet (before any change is saved). */
+    fun ensureRestored(context: Context) {
+        if (!restored) applyRestored(readSaved(context))
     }
 
     /** Replaces whole days (from a cloud restore). */
     fun replaceDays(context: Context, days: Map<Long, List<Int>>) {
         if (days.isEmpty()) return
+        ensureRestored(context)
         val next = _entries.value.filter { it.epochDay !in days.keys } + days.flatMap { (d, list) -> list.map { StudyEntry(d, it) } }
         _entries.value = next.sortedBy { it.epochDay }
         save(context)
@@ -286,6 +329,7 @@ object StudyLog {
 
     fun add(context: Context, minutes: Int) {
         if (minutes <= 0) return
+        ensureRestored(context)
         val today = LocalDate.now().toEpochDay()
         val next = (_entries.value + StudyEntry(today, minutes)).filter { it.epochDay > today - KEEP_DAYS }
         _entries.value = next

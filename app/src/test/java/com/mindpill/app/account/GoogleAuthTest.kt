@@ -1,6 +1,5 @@
 package com.mindpill.app.account
 
-import android.app.Activity
 import com.mindpill.app.domain.sync.ChallengeRecord
 import com.mindpill.app.domain.sync.ReelRecord
 import com.mindpill.app.domain.sync.ScheduleRecord
@@ -15,45 +14,25 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** An identity provider in memory: Google tokens and phone numbers map to accounts. */
+/** Google as an identity provider in memory: tokens "google:alice@example.com" map to accounts. */
 private class FakeAuth(override val configured: Boolean = true) : AuthBackend {
     private val accounts = HashMap<String, AccountUser>()   // uid -> user
     private val byGoogle = HashMap<String, String>()        // email -> uid
-    private val byPhone = HashMap<String, String>()         // phone -> uid
-    private val pendingCodes = HashMap<String, String>()    // verificationId -> phone
     var current: AccountUser? = null
     private var nextUid = 1
 
     override fun currentUser() = current
 
-    // Tokens look like "google:alice@example.com".
-    private fun email(token: String) = token.removePrefix("google:")
+    private fun email(token: String): String {
+        require(token.startsWith("google:")) { "invalid token" }
+        return token.removePrefix("google:")
+    }
 
     override suspend fun signInWithGoogle(idToken: String): AccountUser {
         val e = email(idToken)
-        val uid = byGoogle.getOrPut(e) { "u${nextUid++}".also { accounts[it] = AccountUser(it, e.substringBefore("@"), e, null, setOf(Provider.GOOGLE)) } }
+        val uid = byGoogle.getOrPut(e) { "u${nextUid++}".also { accounts[it] = AccountUser(it, e.substringBefore("@"), e, setOf(Provider.GOOGLE)) } }
         return accounts.getValue(uid).also { current = it }
     }
-
-    override suspend fun startPhone(activity: Activity, phoneNumber: String): PhoneStart {
-        val id = "v${pendingCodes.size + 1}"
-        pendingCodes[id] = phoneNumber
-        return PhoneStart.CodeSent(id)
-    }
-
-    private fun checkCode(verificationId: String, code: String): String {
-        if (code != "123456") throw IllegalArgumentException("invalid verification code")
-        return pendingCodes.getValue(verificationId)
-    }
-
-    override suspend fun signInWithPhone(verificationId: String, code: String): AccountUser {
-        val phone = checkCode(verificationId, code)
-        val uid = byPhone.getOrPut(phone) { "u${nextUid++}".also { accounts[it] = AccountUser(it, null, null, phone, setOf(Provider.PHONE)) } }
-        return accounts.getValue(uid).also { current = it }
-    }
-
-    override suspend fun signInWithPhoneCredential(credential: Any) = throw UnsupportedOperationException()
-    override suspend fun linkPhoneCredential(credential: Any) = throw UnsupportedOperationException()
 
     override suspend fun linkGoogle(idToken: String): AccountUser {
         val me = current ?: error("signed out")
@@ -63,12 +42,9 @@ private class FakeAuth(override val configured: Boolean = true) : AuthBackend {
         return me.copy(email = e, providers = me.providers + Provider.GOOGLE).also { accounts[me.uid] = it; current = it }
     }
 
-    override suspend fun linkPhone(verificationId: String, code: String): AccountUser {
-        val me = current ?: error("signed out")
-        val phone = checkCode(verificationId, code)
-        byPhone[phone] = me.uid
-        return me.copy(phone = phone, providers = me.providers + Provider.PHONE).also { accounts[me.uid] = it; current = it }
-    }
+    /** An account an older MindPill made with an SMS code (no Google linked), still signed in. */
+    fun legacySmsSession(uid: String): AccountUser =
+        AccountUser(uid, null, null, emptySet()).also { accounts[uid] = it; current = it }
 
     override fun signOut() {
         current = null
@@ -100,8 +76,7 @@ private class FakeCloud : CloudStore {
     }
 }
 
-class DualAuthTest {
-    private val activity = Activity()
+class GoogleAuthTest {
     private var now = 1_000L
     private val cloud = FakeCloud()
     private val profiles = FakeProfiles()
@@ -109,81 +84,69 @@ class DualAuthTest {
     private fun manager(auth: FakeAuth, local: FakeLocal) =
         AuthManager(auth, profiles, CloudSyncService(local, cloud), clock = { now })
 
-    @Test fun `google first, then link the phone`() = runTest {
+    @Test fun `google sign-in creates one account and returns to it`() = runTest {
         val auth = FakeAuth()
         val m = manager(auth, FakeLocal())
         assertEquals(AuthState.SignedOut, m.state.value)
 
         m.signInWithGoogle("google:alice@example.com")
-        val signedIn = m.state.value as AuthState.SignedIn
-        assertEquals(setOf(Provider.GOOGLE), signedIn.user.providers)
-        assertFalse(signedIn.user.secured)
+        val user = (m.state.value as AuthState.SignedIn).user
+        assertEquals(setOf(Provider.GOOGLE), user.providers)
+        assertFalse(user.needsGoogle)
+        assertEquals(1_000L, profiles.stored.getValue(user.uid).createdAt)
 
         now = 2_000L
-        m.sendCode(activity, "+1 (555) 123-4567")
-        val pending = m.state.value as AuthState.CodeSent
-        assertTrue(pending.linking)
-        assertEquals("+15551234567", pending.phone)
-        m.verifyCode("123456")
-
-        val user = (m.state.value as AuthState.SignedIn).user
-        assertTrue(user.secured)
-        assertEquals("+15551234567", user.phone)
-        val profile = profiles.stored.getValue(user.uid)
-        assertEquals(setOf(Provider.GOOGLE, Provider.PHONE), profile.providers)
-        assertEquals(1_000L, profile.createdAt) // the same profile, linked, not a new one
-        assertEquals(2_000L, profile.updatedAt)
-
-        // Either method now recovers the same account.
         m.signOut()
-        m.sendCode(activity, "+15551234567")
-        m.verifyCode("123456")
-        assertEquals(user.uid, m.user?.uid)
-        m.signOut()
+        assertEquals(AuthState.SignedOut, m.state.value)
         m.signInWithGoogle("google:alice@example.com")
         assertEquals(user.uid, m.user?.uid)
-    }
-
-    @Test fun `phone first, then link google`() = runTest {
-        val m = manager(FakeAuth(), FakeLocal())
-        m.sendCode(activity, "+447700900123")
-        assertFalse((m.state.value as AuthState.CodeSent).linking)
-        m.verifyCode("123 456") // spaces are fine
-        assertEquals(setOf(Provider.PHONE), m.user?.providers)
-
-        m.signInWithGoogle("google:bob@example.com") // signed in + Google not linked -> links
-        val user = m.user!!
-        assertTrue(user.secured)
-        assertEquals("bob@example.com", user.email)
+        val profile = profiles.stored.getValue(user.uid)
+        assertEquals(1_000L, profile.createdAt) // the same profile, not a new one
+        assertEquals(2_000L, profile.updatedAt)
         assertEquals(1, profiles.stored.size)
     }
 
-    @Test fun `bad input and wrong codes give readable errors and keep state`() = runTest {
+    @Test fun `a different google account is a different account`() = runTest {
         val m = manager(FakeAuth(), FakeLocal())
-        m.sendCode(activity, "5551234567") // no country code
-        assertTrue(m.error.value!!.contains("country code"))
-        assertEquals(AuthState.SignedOut, m.state.value)
-
-        m.sendCode(activity, "+15551234567")
-        m.verifyCode("12345")
-        assertEquals("The code has 6 digits", m.error.value)
-        m.verifyCode("000000")
-        assertTrue(m.error.value!!.contains("isn't right"))
-        assertTrue(m.state.value is AuthState.CodeSent)
-        m.cancelCode()
-        assertEquals(AuthState.SignedOut, m.state.value)
+        m.signInWithGoogle("google:alice@example.com")
+        val alice = m.user!!.uid
+        m.signOut()
+        m.signInWithGoogle("google:bob@example.com")
+        assertTrue(m.user!!.uid != alice)
     }
 
-    @Test fun `a google account already linked elsewhere can't be stolen`() = runTest {
+    @Test fun `an old sms-only session links google and keeps its account`() = runTest {
+        val auth = FakeAuth()
+        val legacy = auth.legacySmsSession("u-sms")
+        val m = manager(auth, FakeLocal())
+        assertTrue((m.state.value as AuthState.SignedIn).user.needsGoogle)
+
+        m.signInWithGoogle("google:dora@example.com")
+        assertEquals(legacy.uid, m.user?.uid)
+        assertFalse(m.user!!.needsGoogle)
+        // And Google now signs back in to that same account.
+        m.signOut()
+        m.signInWithGoogle("google:dora@example.com")
+        assertEquals(legacy.uid, m.user?.uid)
+    }
+
+    @Test fun `a google account already used elsewhere can't be taken over`() = runTest {
         val auth = FakeAuth()
         val m = manager(auth, FakeLocal())
         m.signInWithGoogle("google:carol@example.com")
         m.signOut()
-        m.sendCode(activity, "+15550001111")
-        m.verifyCode("123456")
-        m.signInWithGoogle("google:carol@example.com")
-        assertTrue(m.error.value!!.contains("already linked"))
-        assertEquals(setOf(Provider.PHONE), m.user?.providers)
+        auth.legacySmsSession("u-other")
+        val m2 = manager(auth, FakeLocal())
+        m2.signInWithGoogle("google:carol@example.com")
+        assertTrue(m2.lastError().contains("already linked"))
+        assertEquals("u-other", m2.user?.uid)
+    }
+
+    @Test fun `a failed google sign-in gives a readable error and stays signed out`() = runTest {
+        val m = manager(FakeAuth(), FakeLocal())
+        m.signInWithGoogle("not-a-token")
+        assertEquals("invalid token", m.error.value)
+        assertEquals(AuthState.SignedOut, m.state.value)
     }
 
     @Test fun `without a cloud project accounts are simply off`() {
@@ -245,13 +208,9 @@ class DualAuthTest {
         assertEquals("i:20", fresh.data.settings["instagram_limit"])
     }
 
-    @Test fun `phone numbers are normalised or rejected`() {
-        assertEquals("+15551234567", PhoneNumbers.normalize(" +1 (555) 123-4567 "))
-        assertNull(PhoneNumbers.normalize("5551234567"))
-        assertNull(PhoneNumbers.normalize("+1 555 abc 4567"))
-        assertNull(PhoneNumbers.normalize("+123"))
-    }
 }
+
+private fun AuthManager.lastError(): String = error.value.orEmpty()
 
 class SyncMergeTest {
     @Test fun `latest settings edit wins`() {

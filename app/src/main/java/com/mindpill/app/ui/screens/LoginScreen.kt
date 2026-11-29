@@ -14,10 +14,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -26,12 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import com.mindpill.app.account.Passphrases
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -55,7 +51,6 @@ import com.mindpill.app.account.AccountUser
 import com.mindpill.app.account.AuthErrors
 import com.mindpill.app.account.AuthState
 import com.mindpill.app.account.GoogleAuthHelper
-import com.mindpill.app.account.Provider
 import com.mindpill.app.account.SyncStatus
 import com.mindpill.app.appContainer
 import com.mindpill.app.ui.components.MindCard
@@ -67,8 +62,8 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * Account & cloud backup: sign in with Google or with an SMS code, link the other one so either
- * recovers the account, and keep this phone's progress merged with the account's backup.
+ * Account & cloud backup: sign in with Google (no password, no SMS), and keep this phone's
+ * progress merged with the account's end-to-end encrypted backup.
  */
 @Composable
 fun LoginScreen(onBack: () -> Unit) {
@@ -98,10 +93,6 @@ fun LoginScreen(onBack: () -> Unit) {
         val activity = context.findActivity()
         if (activity != null) run { auth.signInWithGoogle(GoogleAuthHelper.idToken(activity)) }
     }
-    val sendCode: (String) -> Unit = { phone ->
-        val activity = context.findActivity()
-        if (activity != null) run { auth.sendCode(activity, phone) }
-    }
 
     MindScreen("Account", "Back up and restore your progress", onBack = onBack) {
         when (val s = state) {
@@ -123,47 +114,23 @@ fun LoginScreen(onBack: () -> Unit) {
             AuthState.SignedOut -> item("signin") {
                 MindCard {
                     SectionLabel("Sign in")
+                    Text(
+                        "Use your Google account to back up and restore your progress. No password and no phone number needed.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MindColors.TextSecondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
                     Button(onClick = google, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                         Text("G", fontWeight = FontWeight.Bold)
                         Spacer(Modifier.width(10.dp))
                         Text("Continue with Google")
                     }
-                    Spacer(Modifier.height(14.dp))
-                    OrDivider()
-                    Spacer(Modifier.height(14.dp))
-                    PhoneEntry(busy = busy, onSend = sendCode)
-                }
-            }
-            is AuthState.CodeSent -> item("code") {
-                MindCard {
-                    SectionLabel(if (s.linking) "Add your phone" else "Enter the code")
-                    Text("We texted a 6-digit code to ${s.phone}.", style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
-                    Spacer(Modifier.height(10.dp))
-                    var code by rememberSaveable { mutableStateOf("") }
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = { code = it.filter(Char::isDigit).take(6) },
-                        label = { Text("Code") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Button(onClick = { run { auth.verifyCode(code) } }, enabled = !busy && code.length == 6, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (s.linking) "Add phone" else "Verify and sign in")
-                    }
-                    TextButton(onClick = auth::cancelCode, modifier = Modifier.fillMaxWidth()) { Text("Use a different number") }
                 }
             }
             is AuthState.SignedIn -> {
                 item("profile") { ProfileCard(s.user) }
-                item("methods") {
-                    SignInMethods(
-                        user = s.user,
-                        busy = busy,
-                        onAddGoogle = google,
-                        onAddPhone = sendCode,
-                    )
+                if (s.user.needsGoogle) {
+                    item("link") { LinkGoogleCard(busy = busy, onLink = google) }
                 }
                 val locked = s.sync as? SyncStatus.NeedsPassphrase
                 if (locked != null) {
@@ -194,7 +161,7 @@ fun LoginScreen(onBack: () -> Unit) {
             Text(
                 "Backed up, end-to-end encrypted on this phone before upload: Reels/Shorts counts, watch time, limits and locks, " +
                     "schedules, challenges, study minutes and appearance. The server stores only ciphertext that needs your passphrase. " +
-                    "Never uploaded: your Settings & Lock PIN, your name, email or phone number.",
+                    "Never uploaded: your Settings & Lock PIN, your name or email.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MindColors.TextMuted,
             )
@@ -203,76 +170,32 @@ fun LoginScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun OrDivider() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        HorizontalDivider(Modifier.weight(1f), color = MindColors.Outline)
-        Text("or", style = MaterialTheme.typography.labelMedium, color = MindColors.TextMuted, modifier = Modifier.padding(horizontal = 10.dp))
-        HorizontalDivider(Modifier.weight(1f), color = MindColors.Outline)
-    }
-}
-
-@Composable
-private fun PhoneEntry(busy: Boolean, onSend: (String) -> Unit, action: String = "Text me a code") {
-    var phone by rememberSaveable { mutableStateOf("+") }
-    OutlinedTextField(
-        value = phone,
-        onValueChange = { phone = it.take(20) },
-        label = { Text("Phone number with country code") },
-        leadingIcon = { Icon(Icons.Rounded.Phone, null) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(Modifier.height(10.dp))
-    FilledTonalButton(onClick = { onSend(phone) }, enabled = !busy && phone.length > 6, modifier = Modifier.fillMaxWidth()) { Text(action) }
-}
-
-@Composable
 private fun ProfileCard(user: AccountUser) {
     MindCard {
-        SectionLabel("Signed in")
-        Text(user.displayName ?: user.email ?: user.phone ?: "MindPill account", style = MaterialTheme.typography.titleLarge)
-        listOfNotNull(user.email, user.phone).forEach {
+        SectionLabel("Signed in with Google")
+        Text(user.displayName ?: user.email ?: "MindPill account", style = MaterialTheme.typography.titleLarge)
+        user.email?.takeIf { user.displayName != null }?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MindColors.TextSecondary)
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            if (user.secured) "Google and phone are both linked: either one restores this account on a new phone."
-            else "Link a second sign-in method so you can always recover this account.",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (user.secured) MindColors.Good else MindColors.Caution,
-        )
     }
 }
 
+/**
+ * Accounts made by SMS code in an older MindPill: SMS sign-in is gone, so link Google now
+ * (same account, same backup) to be able to sign in again after signing out.
+ */
 @Composable
-private fun SignInMethods(user: AccountUser, busy: Boolean, onAddGoogle: () -> Unit, onAddPhone: (String) -> Unit) {
+private fun LinkGoogleCard(busy: Boolean, onLink: () -> Unit) {
     MindCard {
-        SectionLabel("Sign-in methods")
-        MethodRow("Google", user.email, Provider.GOOGLE in user.providers) {
-            TextButton(onClick = onAddGoogle, enabled = !busy) { Text("Link") }
-        }
-        MethodRow("Phone (SMS code)", user.phone, Provider.PHONE in user.providers, action = null)
-        if (Provider.PHONE !in user.providers) {
-            Spacer(Modifier.height(6.dp))
-            PhoneEntry(busy = busy, onSend = onAddPhone, action = "Link phone")
-        }
-    }
-}
-
-@Composable
-private fun MethodRow(title: String, detail: String?, linked: Boolean, action: (@Composable () -> Unit)?) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            if (linked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
-            tint = if (linked) MindColors.Good else MindColors.TextMuted,
+        SectionLabel("Link Google")
+        Text(
+            "MindPill now signs in with Google only. Link your Google account to keep this account and its backup: " +
+                "without it you can't sign back in after signing out.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MindColors.Caution,
         )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(if (linked) detail ?: "Linked" else "Not linked", style = MaterialTheme.typography.bodySmall, color = MindColors.TextSecondary)
-        }
-        if (!linked && action != null) action()
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = onLink, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Link Google") }
     }
 }
 

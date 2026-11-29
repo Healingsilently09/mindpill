@@ -25,6 +25,7 @@ const P = dana.doc('users/dana'), M = dana.doc('users/dana/backup/meta');
 await check('profile: owner creates', true, P.set(profile));
 await check('profile: email field refused', false, P.set({ ...profile, email: 'a@b.c' }));
 await check('profile: unknown provider refused', false, P.set({ ...profile, providers: ['ADMIN'] }));
+await check('profile: SMS sign-in no longer accepted', false, P.set({ ...profile, providers: ['GOOGLE', 'PHONE'] }));
 await check('profile: createdAt can\'t be rewritten', false, P.set({ ...profile, createdAt: now - 1000 }));
 await check('profile: update keeps createdAt', true, P.set({ ...profile, updatedAt: now + 1 }));
 await check('profile: far-future time refused', false, P.set({ ...profile, updatedAt: now + 3 * 86400000 }));

@@ -20,7 +20,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
@@ -76,10 +78,44 @@ val LocalGlassBlur = staticCompositionLocalOf { GlassBlur(enabled = false) }
 val LocalScreenHaze = compositionLocalOf<HazeState?> { null }
 
 /**
- * True while a tab or page slide runs. Live blur steps aside for those ~250 ms (bars show their
- * frosted tint), so a transition is a pure GPU translation with no re-blur on any frame.
+ * When live blur steps aside: while a page or tab slides, and while a list flings. Bars then show
+ * their frosted tint, so those frames are pure GPU translation with no re-blur, at any refresh
+ * rate (60 to 185 Hz panels alike).
+ *
+ * [paused] is read inside Haze's effect block, which observes snapshot state on its own: a pause
+ * starting or ending flips the effect in place, with no recomposition and no modifier swap (the
+ * hitch at the start and end of every swipe that a composition-local flag used to cause).
+ * Gates chain: a child gate is paused when its own condition holds or any parent's does.
  */
-val LocalBlurPaused = compositionLocalOf { false }
+@Stable
+class BlurGate internal constructor(private val parent: BlurGate?, private val condition: () -> Boolean) {
+    val paused: Boolean get() = condition() || parent?.paused == true
+}
+
+val LocalBlurGate = staticCompositionLocalOf { BlurGate(null) { false } }
+
+/** A gate paused while [paused] (read as snapshot state) holds, or while the enclosing gate is. */
+@Composable
+fun rememberBlurGate(paused: () -> Boolean): BlurGate {
+    val parent = LocalBlurGate.current
+    val condition = rememberUpdatedState(paused)
+    return remember(parent) { BlurGate(parent) { condition.value() } }
+}
+
+/**
+ * How many lists are flinging right now (after the finger lifts, until they settle). Blur pauses
+ * while any does: a fling moves content too fast to see blur detail, yet each frame would pay
+ * for a full re-blur under every bar.
+ */
+@Stable
+class FlingTracker {
+    private var active by mutableIntStateOf(0)
+    val flinging: Boolean get() = active > 0
+    fun started() { active++ }
+    fun stopped() { if (active > 0) active-- }
+}
+
+val LocalFlingTracker = staticCompositionLocalOf { FlingTracker() }
 
 /**
  * The shared, fixed backdrop is a blur source only for the screen currently on display: that
@@ -196,13 +232,18 @@ fun Modifier.glass(
 ): Modifier {
     val p = MindColors
     val brushes = GlassBrushes.of(p, strong, LocalGlassLevel.current)
-    val haze = if (live && LocalGlassBlur.current.enabled && !LocalBlurPaused.current) LocalScreenHaze.current else null
+    val haze = if (live && LocalGlassBlur.current.enabled) LocalScreenHaze.current else null
     return if (haze != null) {
+        val gate = LocalBlurGate.current
         // Live: no outline shadow under a blurred, clipped surface (it costs an extra pass per
         // frame while content scrolls beneath); depth comes from the sheen and rim instead.
+        // While the gate is paused the same node draws its frosted fallback tint instead.
         this
             .clip(shape)
-            .hazeEffect(state = haze, style = brushes.hazeStyle) { inputScale = HazeInputScale.Fixed(LIVE_INPUT_SCALE) }
+            .hazeEffect(state = haze, style = brushes.hazeStyle) {
+                inputScale = HazeInputScale.Fixed(LIVE_INPUT_SCALE)
+                blurEnabled = !gate.paused
+            }
             .glassFinish(brushes, shape)
     } else {
         val lifted = if (strong && elevation > 0.dp) {
@@ -241,6 +282,8 @@ private class GlassBrushes(palette: MindPalette, strong: Boolean, level: Float) 
         tint = HazeTint((if (strong) palette.BlurTintStrong else palette.BlurTint).scaledAlpha(opacity)),
         blurRadius = (if (strong) StrongBlur else CardBlur) * GlassTuning.blurScale(level),
         noiseFactor = 0f,
+        // Drawn while blur is paused (slides, flings): the same body as non-live glass.
+        fallbackTint = HazeTint(if (strong) palette.GlassStrong.scaledAlpha(opacity) else palette.GlassTop.scaledAlpha(opacity)),
     )
 
     companion object {

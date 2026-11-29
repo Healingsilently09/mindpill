@@ -81,7 +81,7 @@ jobs:
           if [ -z "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then echo "Merged release manifest not found" && exit 1; fi
           # List what ships, for review (INTERNET is expected: optional account + cloud backup).
           grep -o 'uses-permission[^>]*' "$MANIFEST" | sort
-          for p in RECORD_AUDIO CAMERA ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION ACCESS_MEDIA_LOCATION FOREGROUND_SERVICE_MICROPHONE FOREGROUND_SERVICE_CAMERA FOREGROUND_SERVICE_LOCATION; do
+          for p in RECORD_AUDIO CAMERA ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION ACCESS_MEDIA_LOCATION FOREGROUND_SERVICE_MICROPHONE FOREGROUND_SERVICE_CAMERA FOREGROUND_SERVICE_LOCATION ACCESS_LOCATION_EXTRA_COMMANDS CAPTURE_AUDIO_OUTPUT; do
             if grep -q "android.permission.$p\"" "$MANIFEST"; then
               echo "Forbidden permission $p found in merged manifest" && exit 1
             fi

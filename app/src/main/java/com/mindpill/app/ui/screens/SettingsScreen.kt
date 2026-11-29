@@ -84,7 +84,7 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit, onAccount: () ->
 
     MindScreen("Settings", "Limits, locks, privacy and appearance", onBack = onBack) {
         // Appearance
-        // Optional account: Google or SMS sign-in, cloud backup and restore.
+        // Optional account: Google sign-in, end-to-end encrypted cloud backup and restore.
         item("account") { AccountEntry(onAccount) }
         item("set1") {
             MindCard(contentPadding = SettingsCardPadding) {
@@ -485,9 +485,8 @@ private fun AccountEntry(onOpen: () -> Unit) {
                 Text(
                     when (val s = state) {
                         com.mindpill.app.account.AuthState.NotConfigured -> "Not available in this build"
-                        com.mindpill.app.account.AuthState.SignedOut -> "Sign in with Google or a phone number to back up your progress"
-                        is com.mindpill.app.account.AuthState.CodeSent -> "Waiting for the SMS code"
-                        is com.mindpill.app.account.AuthState.SignedIn -> s.user.email ?: s.user.phone ?: "Signed in"
+                        com.mindpill.app.account.AuthState.SignedOut -> "Sign in with Google to back up your progress, end-to-end encrypted"
+                        is com.mindpill.app.account.AuthState.SignedIn -> s.user.email ?: "Signed in"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MindColors.TextSecondary,

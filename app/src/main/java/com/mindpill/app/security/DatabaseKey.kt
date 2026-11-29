@@ -84,3 +84,48 @@ object Hex {
         }
     }
 }
+
+/**
+ * Opens the SQLCipher database lazily: Room builds its helper on whatever thread first asks for
+ * the database (usually the main thread, at app start), but the key unwrap, the native library
+ * load and any one-time encryption of an old database only happen when the first query actually
+ * opens it, on Room's background executor. App start never waits on them.
+ */
+class DeferredCipherFactory(context: Context, private val dbName: String) : androidx.sqlite.db.SupportSQLiteOpenHelper.Factory {
+    private val app = context.applicationContext
+
+    override fun create(configuration: androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration): androidx.sqlite.db.SupportSQLiteOpenHelper =
+        DeferredHelper(configuration) {
+            net.zetetic.database.sqlcipher.SupportOpenHelperFactory(DatabaseKey.passphraseFor(app, dbName))
+        }
+
+    private class DeferredHelper(
+        private val configuration: androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration,
+        private val factory: () -> androidx.sqlite.db.SupportSQLiteOpenHelper.Factory,
+    ) : androidx.sqlite.db.SupportSQLiteOpenHelper {
+        @Volatile private var helper: androidx.sqlite.db.SupportSQLiteOpenHelper? = null
+        @Volatile private var wal: Boolean? = null
+
+        private fun real(): androidx.sqlite.db.SupportSQLiteOpenHelper = helper ?: synchronized(this) {
+            helper ?: factory().create(configuration).also { h ->
+                wal?.let(h::setWriteAheadLoggingEnabled)
+                helper = h
+            }
+        }
+
+        override val databaseName: String? get() = configuration.name
+        override val writableDatabase: androidx.sqlite.db.SupportSQLiteDatabase get() = real().writableDatabase
+        override val readableDatabase: androidx.sqlite.db.SupportSQLiteDatabase get() = real().readableDatabase
+
+        override fun setWriteAheadLoggingEnabled(enabled: Boolean) {
+            synchronized(this) {
+                wal = enabled
+                helper?.setWriteAheadLoggingEnabled(enabled)
+            }
+        }
+
+        override fun close() {
+            synchronized(this) { helper?.close() }
+        }
+    }
+}

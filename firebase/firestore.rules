@@ -24,13 +24,13 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      // Profile: which sign-in methods are linked, and when. No name, email or phone.
+      // Profile: the sign-in method (Google only) and when. No name, email or phone number.
       function validProfile() {
         return data().keys().hasOnly(['providers', 'createdAt', 'updatedAt'])
           && data().keys().hasAll(['providers', 'createdAt', 'updatedAt'])
           && data().providers is list
-          && data().providers.size() <= 2
-          && data().providers.toSet().hasOnly(['GOOGLE', 'PHONE'])
+          && data().providers.size() <= 1
+          && data().providers.toSet().hasOnly(['GOOGLE'])
           && isTime(data().createdAt)
           && isTime(data().updatedAt)
           && data().createdAt <= data().updatedAt;

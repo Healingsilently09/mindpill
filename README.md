@@ -4,7 +4,7 @@
 
 - **Works fully offline.** Counting, locks, the 18+ Shield, Study Mode, Calm audio and alarms never need a network. Screen content (including browser addresses) is processed on the device and never sent anywhere.
 - **Encrypted on the phone.** The database (SQLCipher, AES-256), settings and every saved state file are encrypted with keys held by the Android Keystore's secure hardware; see [Security](#security).
-- **Account optional.** Without one, everything lives only on the phone (excluded from Android's own cloud backups and device transfer). Sign in with Google and/or an SMS code to back up and restore your progress; see [Accounts & cloud backup](#accounts--cloud-backup).
+- **Account optional.** Without one, everything lives only on the phone (excluded from Android's own cloud backups and device transfer). Sign in with Google to back up and restore your progress, end-to-end encrypted; see [Accounts & cloud backup](#accounts--cloud-backup).
 - **No microphone, camera or location.** MindPill never records audio, uses a camera or reads your location: those permissions are stripped from the app (even if a library asks for them) and CI fails the build if one ever appears. Its only sensor is the accelerometer, used just while an alarm rings for the optional flip/shake to snooze or dismiss.
 - **No ads, no analytics.**
 
@@ -76,11 +76,10 @@ The **Brain Mascot** changes mood with the share of a daily limit you've used, f
 
 Optional, in **Settings → Account & cloud backup**:
 
-- **Sign in with Google** (Android's Credential Manager: pick an account from the system sheet, no password) **or with your phone number** (a 6-digit SMS code).
-- **Link the other method** to the same account: once both are linked, either one recovers it on a new phone.
+- **Sign in with Google**, the only sign-in method: Android's Credential Manager, pick an account from the system sheet, no password and no phone number. An account made with an SMS code in an older version stays signed in and asks you to **Link Google**, which keeps the same account and backup.
 - **Backup and restore by merging.** On every sign-in, on app start and when you leave the app (at most every 15 minutes), this phone's progress is merged with the account's backup, both ways. Records merge by identity, so nothing is lost or counted twice: reels and watch time are unions, finished challenge results beat in-progress ones, study days keep the fuller record, and the most recent settings edit wins. Signing out keeps everything on the phone.
 - **End-to-end encrypted.** The first time you back up you choose a **backup passphrase** (or let MindPill suggest a 120-bit recovery code). The backup is compressed and sealed with AES-256-GCM on the phone, under a key derived from the passphrase (PBKDF2-HMAC-SHA256, 600,000 iterations, random salt). Firestore only ever receives ciphertext, in chunks bound to your account and to the backup version, so nobody with the database (including us) can read it, and a tampered or swapped chunk is rejected. Each new phone asks for the passphrase once; signing out forgets it. A lost passphrase can't be recovered: **Forgot it? Start a new backup** replaces the old one with this phone's data under a new passphrase.
-- **What's backed up:** Reels/Shorts counts, watch time, limits and locks, focus schedules, challenges, study minutes and appearance. **Never uploaded:** the Settings & Lock PIN, your name, email or phone number (they stay with Firebase Authentication, which needs them to sign you in), and anything read from the screen.
+- **What's backed up:** Reels/Shorts counts, watch time, limits and locks, focus schedules, challenges, study minutes and appearance. **Never uploaded:** the Settings & Lock PIN, your name or email (they stay with Firebase Authentication, which needs them to sign you in), and anything read from the screen.
 - **Where:** Firebase Authentication and Cloud Firestore, under `users/{uid}`: a profile with only the linked sign-in methods, `backup/meta` (salt, iterations, key check, version) and `backup_chunks/*` (ciphertext). Only that user can read or write them ([`firebase/firestore.rules`](firebase/firestore.rules)). The rules enforce the exact schema: fixed field names, types and sizes (16-byte salt, at least 100,000 PBKDF2 iterations, chunks of binary data up to 700 KiB and at most 64 per backup). The backup version can only move forward, so an old backup can't be rolled back in. Chunks are write-once, and any other path is denied. `cd firebase && npm install && npm test` checks all of this against the local Firestore emulator; CI runs it too.
 
 ### Setting up the Firebase project
@@ -88,8 +87,8 @@ Optional, in **Settings → Account & cloud backup**:
 Accounts need a Firebase project; without one the app builds and runs with accounts switched off.
 
 1. Create a Firebase project and add an Android app with package `com.mindpill.app`.
-2. Register the signing certificate's SHA-1 and SHA-256 fingerprints (needed for Google Sign-In and phone auth).
-3. Enable **Authentication → Sign-in method → Google** and **Phone**.
+2. Register the signing certificate's SHA-1 and SHA-256 fingerprints (needed for Google Sign-In and App Check).
+3. Enable **Authentication → Sign-in method → Google**, and make sure **Phone** is disabled: the app no longer uses SMS sign-in, and leaving it on would let anyone holding the project's public API key send SMS codes billed to your project.
 4. Create a **Cloud Firestore** database and publish `firebase/firestore.rules`.
 5. **App Check:** in App Check, register the Android app with **Play Integrity**, then turn on **Enforce** for Authentication and Cloud Firestore. From then on only the genuine app on a real device is served; a script holding the project's public API key is refused. Play Integrity only vouches for copies installed from Google Play, so enforce once MindPill is distributed there. Until then leave App Check in monitoring mode, or sideloaded copies (like the GitHub APK) can't sign in. Debug builds print an App Check debug token to logcat; add it under **Manage debug tokens**.
 6. Download `google-services.json` (git-ignored, never committed). Either place it at `app/google-services.json` for local builds, or store it base64-encoded in the `GOOGLE_SERVICES_JSON` repository secret, which CI writes into place before building.
@@ -141,7 +140,7 @@ app/src/main/java/com/mindpill/app/
 ├── data/        Room entities/DAOs, DataStore settings, repositories
 ├── service/     Accessibility service, overlays, floating pill, Dynamic Island, boot receiver
 ├── clock/       Alarms, ring screen, habit timers
-├── account/     Optional account: Google / SMS sign-in, profiles, end-to-end encrypted cloud sync (merge)
+├── account/     Optional account: Google sign-in, profiles, end-to-end encrypted cloud sync (merge)
 ├── security/    Keystore master key, sealed files and settings, SQLCipher key, AES-GCM / PBKDF2
 ├── audio/       Focus & Calm playback (tones on AudioTrack, nature loops on MediaPlayer, media session)
 ├── widget/      Home-screen widget

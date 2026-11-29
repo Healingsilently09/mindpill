@@ -85,7 +85,10 @@ import com.mindpill.app.ui.components.LocalBottomChrome
 import com.mindpill.app.ui.components.LocalGlassBlur
 import com.mindpill.app.ui.components.BackdropHaze
 import com.mindpill.app.ui.components.LocalBackdropHaze
-import com.mindpill.app.ui.components.LocalBlurPaused
+import com.mindpill.app.ui.components.FlingTracker
+import com.mindpill.app.ui.components.LocalBlurGate
+import com.mindpill.app.ui.components.LocalFlingTracker
+import com.mindpill.app.ui.components.rememberBlurGate
 import com.mindpill.app.ui.components.LocalScreenHaze
 import com.mindpill.app.ui.components.LocalGlassLevel
 import com.mindpill.app.ui.components.GlassTuning
@@ -234,8 +237,11 @@ private fun AppNavigation(firstRun: Boolean, openClockRequest: Int, openCalmRequ
     // 0 = tabs on screen, 1 = tabs slid fully off to the left under a pushed page.
     val covered by transition.animateFloat({ MindMotion.screen(0.001f) }, label = "covered") { if (it.isEmpty()) 0f else 1f }
 
-    // Live blur pauses while a page slides in or out: the slide is pure GPU translation.
-    CompositionLocalProvider(LocalBlurPaused provides transition.isRunning) {
+    // Live blur pauses while a page slides in or out, or any list flings: those frames are pure
+    // GPU translation. The gate is read in the draw phase, so pausing never recomposes anything.
+    val flings = remember { FlingTracker() }
+    val blurGate = rememberBlurGate { transition.isRunning || flings.flinging }
+    CompositionLocalProvider(LocalBlurGate provides blurGate, LocalFlingTracker provides flings) {
     Box(Modifier.fillMaxSize()) {
         if (tabsReady) {
             MainTabs(
@@ -319,9 +325,9 @@ private fun PushedScreen(
 
 /**
  * The tabs as one swipeable pager: swipe the content, tap a tab, or drag along the tab bar.
- * Only the pages on screen are composed (none kept warm off screen); each tab's scroll position
- * and screen state are saved by the pager while it's away, and view models are kept, so coming
- * back is instant. Live blur pauses while the pager moves, so a swipe is pure GPU translation.
+ * The page on screen and its two neighbours are composed (so a swipe starts instantly); farther
+ * tabs keep their scroll position and state saved by the pager, and view models are kept.
+ * Live blur pauses while the pager moves, so a swipe is pure GPU translation.
  */
 @Composable
 private fun MainTabs(
@@ -337,16 +343,20 @@ private fun MainTabs(
     val select: (Int) -> Unit = { index -> scope.launch { pager.glideTo(index) } }
     // One small blur state per tab: a tab's list feeds only its own top bar and the tab bar.
     val tabHaze = remember { Tab.entries.associateWith { HazeState() } }
-    val moving = pager.isScrollInProgress
+    // Paused while the pager is dragged or settling (read in the draw phase: no recomposition).
+    val pagerGate = rememberBlurGate { pager.isScrollInProgress }
     Box(modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalBottomChrome provides NavBarSpace,
-            LocalBlurPaused provides (LocalBlurPaused.current || moving),
+            LocalBlurGate provides pagerGate,
         ) {
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = 0,
+                // The neighbours stay composed and laid out, so a swipe never builds a whole
+                // screen on its first frame. Their idle loops stop (LocalPageVisible) and they
+                // feed no blur until they settle on screen.
+                beyondViewportPageCount = 1,
                 key = { Tab.entries[it].name },
             ) { page ->
                 val tab = Tab.entries[page]
@@ -365,13 +375,22 @@ private fun MainTabs(
                     }
                 }
             }
-            CompositionLocalProvider(LocalScreenHaze provides tabHaze.getValue(Tab.entries[pager.currentPage])) {
-                BottomNavBar(Tab.items, pager, select, Modifier.align(Alignment.BottomCenter))
-            }
+            TabBar(pager, tabHaze, select, Modifier.align(Alignment.BottomCenter))
         }
     }
     // Back from another tab returns to Today first (only while no page covers the tabs).
     BackHandler(enabled = visible && pager.currentPage != Tab.TODAY.ordinal) { select(Tab.TODAY.ordinal) }
+}
+
+/**
+ * The tab bar blurs the page under it. Reading the current page here (not in [MainTabs]) keeps
+ * the mid-swipe page change from recomposing the pager and every page with it.
+ */
+@Composable
+private fun TabBar(pager: PagerState, tabHaze: Map<Tab, HazeState>, select: (Int) -> Unit, modifier: Modifier) {
+    CompositionLocalProvider(LocalScreenHaze provides tabHaze.getValue(Tab.entries[pager.currentPage])) {
+        BottomNavBar(Tab.items, pager, select, modifier)
+    }
 }
 
 /** Bar height plus its margins: the space each page keeps clear at the bottom of its list. */

@@ -41,6 +41,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -106,6 +109,7 @@ fun MindScreen(
         if (visible) backdrop.state = haze
         onDispose { if (backdrop.state === haze) backdrop.state = null }
     }
+    TrackFling(state)
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
         LazyColumn(
             state = state,
@@ -126,6 +130,30 @@ fun MindScreen(
         val edge by animateFloatAsState(if (scrolled) 1f else 0f, MindMotion.quick(0.01f), label = "edge")
         CompositionLocalProvider(LocalScreenHaze provides haze) {
             GlassTopBar(title, subtitle, onBack, onSettings, Modifier.align(Alignment.TopCenter), edgeAlpha = { edge })
+        }
+    }
+}
+
+/**
+ * Tells the [FlingTracker] while this list flings: moving with no finger on it. Dragging keeps
+ * the blur (slow, and you're looking at it); only the fast, hands-off part pauses it. Collected
+ * in a coroutine, so starting or stopping a fling never recomposes the screen.
+ */
+@Composable
+private fun TrackFling(state: LazyListState) {
+    val tracker = LocalFlingTracker.current
+    val dragged = state.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(state, tracker) {
+        var on = false
+        try {
+            snapshotFlow { state.isScrollInProgress && !dragged.value }.collect { flinging ->
+                if (flinging != on) {
+                    on = flinging
+                    if (flinging) tracker.started() else tracker.stopped()
+                }
+            }
+        } finally {
+            if (on) tracker.stopped()
         }
     }
 }
@@ -225,8 +253,13 @@ fun GlassIconButton(icon: ImageVector, description: String, onClick: () -> Unit,
 @Composable
 private fun Modifier.scrollEdgeGlass(edge: EdgeStyle): Modifier {
     val haze = LocalScreenHaze.current
-    return if (haze != null && LocalGlassBlur.current.enabled && !LocalBlurPaused.current) {
-        this.hazeEffect(state = haze, style = edge.style) { inputScale = HazeInputScale.Fixed(LIVE_INPUT_SCALE) }
+    return if (haze != null && LocalGlassBlur.current.enabled) {
+        val gate = LocalBlurGate.current
+        this.hazeEffect(state = haze, style = edge.style) {
+            inputScale = HazeInputScale.Fixed(LIVE_INPUT_SCALE)
+            // Paused (slide or fling): the same node draws the frosted fallback tint, no re-blur.
+            blurEnabled = !gate.paused
+        }
     } else {
         this.background(edge.fallback)
     }
@@ -238,6 +271,7 @@ private class EdgeStyle(p: MindPalette, level: Float) {
         tint = HazeTint(p.BlurTint.scaledAlpha(GlassTuning.opacityScale(level))),
         blurRadius = 24.dp * GlassTuning.blurScale(level),
         noiseFactor = 0f,
+        fallbackTint = HazeTint(p.Background.copy(alpha = 0.92f)),
     )
     /** Bar body without live blur (older devices, or mid-slide). */
     val fallback: Brush = Brush.verticalGradient(

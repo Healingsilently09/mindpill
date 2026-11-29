@@ -3,11 +3,8 @@ package com.mindpill.app.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,7 +39,13 @@ import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -113,14 +116,26 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 /**
  * Animated Brain Mascot: bobs gently, sways when worried, wobbles when dizzy; mood changes pop in
  * with a spring. Idle motion is applied in the graphics layer (draw phase only), so it never
- * triggers recomposition and stays smooth at any refresh rate.
+ * triggers recomposition.
+ *
+ * It then goes idle: after [MASCOT_AWAKE_MS] on screen it eases to rest and stays still until its
+ * page comes back on screen or its mood changes. It also rests while a list flings. A mascot that
+ * moves forever sits inside the live-blur source, so every frame would force the bars above it
+ * to re-blur at the panel's full refresh rate even while nothing else on screen changes.
  */
 @Composable
 fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.dp, animate: Boolean = true) {
     val glow = MindColors.Amber
     // Only loop while the page is actually on screen (hidden tabs stay composed but go still).
-    val live = animate && LocalPageVisible.current
-    val motion = if (live) rememberIdleMotion(mood) else null
+    val visible = LocalPageVisible.current
+    var awake by remember { mutableStateOf(true) }
+    LaunchedEffect(mood, visible) {
+        awake = true
+        delay(MASCOT_AWAKE_MS)
+        awake = false
+    }
+    val flinging = LocalFlingTracker.current.flinging
+    val motion = rememberIdleMotion(mood, active = animate && visible && awake && !flinging)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Spacer(
             Modifier.size(size).drawWithCache {
@@ -143,12 +158,12 @@ fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.d
                 modifier = Modifier
                     .size(size * 0.82f)
                     .graphicsLayer {
-                        val phase = motion?.bob?.value ?: 0.5f
+                        val phase = motion.bob.value
                         translationY = (phase - 0.5f) * 10f * density
                         val s = 0.97f + phase * 0.05f
                         scaleX = s
                         scaleY = s
-                        val wobble = motion?.wobble?.value ?: 0f
+                        val wobble = motion.wobble.value
                         rotationZ = when (m) {
                             BrainMood.DIZZY -> wobble * 9f
                             BrainMood.WORRIED -> wobble * 3f
@@ -160,23 +175,41 @@ fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.d
     }
 }
 
-private class IdleMotion(val bob: State<Float>, val wobble: State<Float>)
+/** How long the mascot stays animated after its page shows or its mood changes. */
+private const val MASCOT_AWAKE_MS = 10_000L
 
-/** Idle loops are periodic by nature, so they use eased cycles; one-off changes use springs. */
+private class IdleMotion(val bob: Animatable<Float, AnimationVector1D>, val wobble: Animatable<Float, AnimationVector1D>)
+
+/**
+ * The idle loops while [active], then an eased settle to rest (no jump when it stops). Only the
+ * moods that sway run the wobble loop at all.
+ */
 @Composable
-private fun rememberIdleMotion(mood: BrainMood): IdleMotion {
-    val transition = rememberInfiniteTransition(label = "brain")
-    val bob = transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "bob",
-    )
-    val wobble = transition.animateFloat(
-        initialValue = -1f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(if (mood == BrainMood.DIZZY) 420 else 1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "wobble",
-    )
-    return remember(bob, wobble) { IdleMotion(bob, wobble) }
+private fun rememberIdleMotion(mood: BrainMood, active: Boolean): IdleMotion {
+    val motion = remember { IdleMotion(Animatable(0.5f), Animatable(0f)) }
+    LaunchedEffect(active, mood) {
+        if (!active) {
+            launch { motion.wobble.animateTo(0f, tween(400, easing = FastOutSlowInEasing)) }
+            motion.bob.animateTo(0.5f, tween(700, easing = FastOutSlowInEasing))
+            return@LaunchedEffect
+        }
+        if (mood == BrainMood.DIZZY || mood == BrainMood.WORRIED) {
+            val half = if (mood == BrainMood.DIZZY) 420 else 1400
+            launch {
+                while (true) {
+                    motion.wobble.animateTo(1f, tween(half, easing = FastOutSlowInEasing))
+                    motion.wobble.animateTo(-1f, tween(half, easing = FastOutSlowInEasing))
+                }
+            }
+        } else {
+            launch { motion.wobble.animateTo(0f, tween(400)) }
+        }
+        while (true) {
+            motion.bob.animateTo(1f, tween(1800, easing = FastOutSlowInEasing))
+            motion.bob.animateTo(0f, tween(1800, easing = FastOutSlowInEasing))
+        }
+    }
+    return motion
 }
 
 /** Circular progress ring with a gradient arc that springs to new values. */

@@ -190,6 +190,10 @@ object CalmAudio {
     private fun set(next: CalmState) {
         val before = _state.value
         _state.value = next
+        // Once the mix is changed by hand, a late background restore must not undo it.
+        if (next.tone != before.tone || next.nature != before.nature || next.toneVolume != before.toneVolume || next.natureVolume != before.natureVolume) {
+            mixChanged = true
+        }
         // Volumes ride along with the next sound or play/pause change (a slider drag is many updates).
         if (next.tone != before.tone || next.nature != before.nature || next.playing != before.playing) {
             val text = listOf(
@@ -202,20 +206,32 @@ object CalmAudio {
         }
     }
 
-    /**
-     * Brings back the last mix (sounds and volumes) after the app was closed or killed; it waits
-     * silently until you press Play. Called once from Application.onCreate.
-     */
-    fun restore(context: Context) {
+    @Volatile private var mixChanged = false
+
+    /** Where the mix is saved; cheap (no file access), called first thing in Application.onCreate. */
+    fun attach(context: Context) {
+        if (mixFile == null) mixFile = SecureFile(context.applicationContext, "calm_mix.bin")
+    }
+
+    /** The saved mix, decrypted (any thread: Application.onCreate reads it in the background). */
+    fun readSaved(context: Context): Map<String, String> {
         val app = context.applicationContext
-        val file = SecureFile(app, "calm_mix.bin").also { mixFile = it }
-        val saved: Map<String, String> = runCatching { file.readText() }.getOrNull()
+        attach(app)
+        return runCatching { mixFile?.readText() }.getOrNull()
             ?.lines()?.mapNotNull { line -> line.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()
             ?: legacyMix(app)
+    }
+
+    /**
+     * Brings back the last mix (sounds and volumes) after the app was closed or killed; it waits
+     * silently until you press Play. Main thread; skipped if the mix was already changed by hand.
+     */
+    fun applyRestored(saved: Map<String, String>) {
+        if (mixChanged || saved.isEmpty()) return
         fun sound(key: String, layer: SoundLayer) =
             saved[key]?.let { runCatching { Soundscape.valueOf(it) }.getOrNull() }?.takeIf { it.layer == layer }
         val d = CalmState()
-        _state.value = d.copy(
+        _state.value = _state.value.copy(
             tone = sound(KEY_TONE, SoundLayer.TONE),
             nature = sound(KEY_NATURE, SoundLayer.NATURE),
             toneVolume = (saved[KEY_TONE_VOLUME]?.toFloatOrNull() ?: d.toneVolume).coerceIn(0f, 1f),

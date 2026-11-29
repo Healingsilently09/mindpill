@@ -31,7 +31,7 @@ class RoomLocalStore(private val context: Context, private val settings: Setting
             watch = db.watchSegmentDao().keys().map { WatchRecord(it.start, it.durationMs, it.platform, it.kind) }.toSet(),
             schedules = db.scheduleDao().all().map { ScheduleRecord(it.name, it.startMinute, it.endMinute, it.daysMask, it.enabled) }.toSet(),
             challenges = db.challengeDao().all().map { ChallengeRecord(it.challengeId, it.startEpochDay, it.status, it.endedEpochDay) }.toSet(),
-            study = withContext(Dispatchers.Main) { StudyLog.entries.value }.groupBy({ it.epochDay }, { it.minutes }),
+            study = withContext(Dispatchers.Main) { StudyLog.ensureRestored(context); StudyLog.entries.value }.groupBy({ it.epochDay }, { it.minutes }),
             settings = values,
             settingsUpdatedAt = updatedAt,
         )

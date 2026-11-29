@@ -1,6 +1,5 @@
 package com.mindpill.app.account
 
-import android.app.Activity
 import com.mindpill.app.domain.sync.ChallengeRecord
 import com.mindpill.app.domain.sync.ReelRecord
 import com.mindpill.app.domain.sync.ScheduleRecord
@@ -68,13 +67,8 @@ private class GoogleOnly : AuthBackend {
     override val configured = true
     override fun currentUser() = current
     override suspend fun signInWithGoogle(idToken: String) =
-        AccountUser("uid-" + idToken.removePrefix("google:"), null, idToken.removePrefix("google:"), null, setOf(Provider.GOOGLE)).also { current = it }
-    override suspend fun startPhone(activity: Activity, phoneNumber: String) = throw UnsupportedOperationException()
-    override suspend fun signInWithPhone(verificationId: String, code: String) = throw UnsupportedOperationException()
-    override suspend fun signInWithPhoneCredential(credential: Any) = throw UnsupportedOperationException()
+        AccountUser("uid-" + idToken.removePrefix("google:"), null, idToken.removePrefix("google:"), setOf(Provider.GOOGLE)).also { current = it }
     override suspend fun linkGoogle(idToken: String) = throw UnsupportedOperationException()
-    override suspend fun linkPhone(verificationId: String, code: String) = throw UnsupportedOperationException()
-    override suspend fun linkPhoneCredential(credential: Any) = throw UnsupportedOperationException()
     override fun signOut() { current = null }
 }
 

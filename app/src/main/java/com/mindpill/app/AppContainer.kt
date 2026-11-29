@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Manual dependency container: everything stays on-device. */
 class AppContainer(context: Context) {
@@ -29,7 +30,7 @@ class AppContainer(context: Context) {
     val alarmScheduler = AlarmScheduler(context.applicationContext)
 
     /**
-     * Optional account (Google and/or SMS code) with cloud backup. Without a Firebase project in
+     * Optional account (Google sign-in) with end-to-end encrypted cloud backup. Without a Firebase project in
      * the build it reports NotConfigured and everything keeps working on the phone only.
      */
     val auth: com.mindpill.app.account.AuthManager by lazy {
@@ -74,10 +75,21 @@ class MindPillApp : Application() {
         container = AppContainer(this)
         appScope.launch { container.settings.ensureFirstUseDay() }
         // State that must outlive the process: running/paused timers (their end times keep
-        // counting while the app is gone) and the last Calm mix. Tiny files, read once here.
-        com.mindpill.app.clock.TimerEngine.restore(this)
-        com.mindpill.app.clock.StudyLog.restore(this)
-        com.mindpill.app.audio.CalmAudio.restore(this)
+        // counting while the app is gone), the study log and the last Calm mix. Decrypting them
+        // (and unwrapping the Keystore key on first use) happens off the main thread, so the first
+        // frame never waits on crypto; anything that needs the data earlier loads it on demand.
+        com.mindpill.app.audio.CalmAudio.attach(this)
+        val app = this
+        appScope.launch {
+            val timers = com.mindpill.app.clock.TimerEngine.readSaved(app)
+            val study = com.mindpill.app.clock.StudyLog.readSaved(app)
+            val mix = com.mindpill.app.audio.CalmAudio.readSaved(app)
+            withContext(Dispatchers.Main) {
+                com.mindpill.app.clock.TimerEngine.applyRestored(app, timers)
+                com.mindpill.app.clock.StudyLog.applyRestored(study)
+                com.mindpill.app.audio.CalmAudio.applyRestored(mix)
+            }
+        }
         // Signed-in accounts merge this phone with their cloud backup once at start.
         appScope.launch { runCatching { container.auth.syncIfDue() } }
         // Top-centre live activity for timers and Calm audio; idle (no window) when nothing runs.
