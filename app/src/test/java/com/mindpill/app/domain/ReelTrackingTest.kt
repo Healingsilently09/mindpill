@@ -400,13 +400,31 @@ class ReelTrackingTest {
         val d = short("@Joker", "Joker maan hi nahi raha bhai")
         assertTrue(c.onIndexlessSwipe(yt, t, a)); t += 5_000   // swipe to A
         assertTrue(c.onIndexlessSwipe(yt, t, b)); t += 5_000   // swipe to B
-        assertFalse(c.onIndexlessSwipe(yt, t, b)); t += 5_000  // a drag that snapped back: still B
         assertFalse(c.onIndexlessSwipe(yt, t, a)); t += 5_000  // swipe back up to A: a rewatch
         assertFalse(c.onIndexlessSwipe(yt, t, b)); t += 5_000  // and down to B again
         assertTrue(c.onIndexlessSwipe(yt, t, d)); t += 5_000   // a new one
         // Nothing readable: at most one per swipe interval.
         assertTrue(c.onIndexlessSwipe(yt, t, null))
         assertFalse(c.onIndexlessSwipe(yt, t + 200, null))
+    }
+
+    @Test fun `a static fingerprint repeating on every swipe never freezes the count`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        var t = 10_000L
+        // The only readable text is a banner every Short shows: the same "identity" each time.
+        val banner = ReelFingerprint.ofPlayer(listOf("@youtube", "Watch more Shorts on YouTube"))
+        assertTrue(c.onIndexlessSwipe(yt, t, banner)); t += 3_000  // first swipe counts
+        // Same identity after a real swipe: static text, marked ambiguous, counted by time.
+        repeat(10) {
+            assertTrue(c.onIndexlessSwipe(yt, t, banner))
+            t += 3_000
+        }
+        // Real identities still work alongside it, rewatches included.
+        val x = ReelFingerprint.ofPlayer(listOf("@creator", "A caption that is long enough"))
+        assertTrue(c.onIndexlessSwipe(yt, t, x)); t += 3_000
+        assertTrue(c.onIndexlessSwipe(yt, t, banner)); t += 3_000
+        assertFalse(c.onIndexlessSwipe(yt, t, x))
     }
 
     @Test fun `a short is identified by its channel and caption, not toolbar labels`() {

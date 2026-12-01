@@ -270,15 +270,27 @@ class MindPillAccessibilityService : AccessibilityService() {
     private fun handleSocialEvent(event: AccessibilityEvent, platform: Platform) {
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                // Scrolling in an app means it's the one in front, even if its window event was
+                // missed (the service restarted while it was open). Without this, a popup from
+                // another app looked like leaving it and dropped the feed.
+                if (foregroundSocial != platform) {
+                    foregroundSocial?.let { counterOps.trySend(CounterOp.AppExit(it)) }
+                    foregroundSocial = platform
+                }
                 val source = event.source
                 val viewId = source?.viewIdResourceName
                 val className = event.className?.toString().orEmpty()
                 // A known Reels/Shorts pager id, or (ids change between app versions) a pager-like
                 // list that fills the screen. Comment sheets, share rows, profile grids and home
                 // feeds are smaller lists and never count.
+                // Fallback when the feed's surface hasn't been recognised yet (surface null, e.g. new
+                // view ids): a full-screen vertical pager whose page itself fills the screen. Home
+                // and search feeds also fill the screen but hold many small items, so they don't pass.
+                val pagerLike = (className.contains("ViewPager") || className.contains("RecyclerView")) &&
+                    source != null && !isHorizontal(event)
                 val fromPager = SurfaceIds.isReelPager(platform, viewId) ||
-                    (surface == platform && (className.contains("ViewPager") || className.contains("RecyclerView")) &&
-                        source != null && !isHorizontal(event) && isFullScreenPager(source))
+                    (pagerLike && surface == platform && isFullScreenPager(source!!)) ||
+                    (pagerLike && surface == null && isFullScreenPager(source!!) && hasFullScreenPage(source))
                 if (!fromPager) {
                     if (surface == platform) CountingLog.add("${platform.name} scroll ignored: ${viewId?.substringAfter(":id/") ?: "-"} ${className.substringAfterLast('.')} ${event.fromIndex}->${event.toIndex}")
                     source?.recycleCompat()
@@ -320,16 +332,27 @@ class MindPillAccessibilityService : AccessibilityService() {
     }
 
     private var indexlessPlatform: Platform? = null
+    /** When the current burst of position-less scroll events began (uptime ms; 0 = no burst). */
+    private var indexlessBurstStart = 0L
     private val indexlessSettle = Runnable {
         val p = indexlessPlatform ?: return@Runnable
+        indexlessBurstStart = 0L
         counterOps.trySend(CounterOp.IndexlessSwipe(p, System.currentTimeMillis()))
     }
 
-    /** Restarts the quiet timer on every event of a position-less swipe; it fires once the burst ends. */
+    /**
+     * Restarts the quiet timer on every event of a position-less swipe, so it fires once the burst
+     * ends, but never later than [INDEXLESS_MAX_WAIT_MS] after the burst began: an app that keeps
+     * sending scroll events (autoplay, an animated overlay) would otherwise postpone the settle
+     * forever and the count would freeze.
+     */
     private fun scheduleIndexlessSettle(platform: Platform) {
+        val now = SystemClock.uptimeMillis()
+        if (indexlessBurstStart == 0L || indexlessPlatform != platform) indexlessBurstStart = now
         indexlessPlatform = platform
         handler.removeCallbacks(indexlessSettle)
-        handler.postDelayed(indexlessSettle, INDEXLESS_QUIET_MS)
+        val untilCap = indexlessBurstStart + INDEXLESS_MAX_WAIT_MS - now
+        handler.postDelayed(indexlessSettle, minOf(INDEXLESS_QUIET_MS, untilCap).coerceAtLeast(0L))
     }
 
     /**
@@ -625,6 +648,27 @@ class MindPillAccessibilityService : AccessibilityService() {
         val key = node.hashCode()
         val nested = pagerVerdicts[key] ?: isNestedList(node).also { pagerVerdicts[key] = it }
         return !nested
+    }
+
+    /**
+     * Whether one of the list's first visible items itself fills the screen, as a Reels/Shorts
+     * page does (a home feed's items are a fraction of it). A few child fetches; only used while
+     * the feed's surface isn't known.
+     */
+    private fun hasFullScreenPage(list: AccessibilityNodeInfo): Boolean {
+        val bounds = Rect()
+        val dm = resources.displayMetrics
+        for (i in 0 until list.childCount.coerceAtMost(3)) {
+            val child = list.getChild(i) ?: continue
+            try {
+                if (!child.isVisibleToUser) continue
+                child.getBoundsInScreen(bounds)
+                if (ReelCardClassifier.isFullScreenPager(bounds.width(), bounds.height(), dm.widthPixels, dm.heightPixels)) return true
+            } finally {
+                child.recycleCompat()
+            }
+        }
+        return false
     }
 
     private fun fillsScreen(node: AccessibilityNodeInfo): Boolean {
@@ -1071,6 +1115,8 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val MAX_SIBLINGS = 8
         /** A position-less swipe is over once its scroll events stop for this long. */
         const val INDEXLESS_QUIET_MS = 450L
+        /** A position-less swipe settles at most this long after its first event, quiet or not. */
+        const val INDEXLESS_MAX_WAIT_MS = 1_200L
         const val MAX_PLAYER_NODES = 160
         const val RECHECK_FIRST_MS = 300L
         const val RECHECK_LAST_MS = 700L

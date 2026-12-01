@@ -123,15 +123,28 @@ class SwipeCounter(
      * A swipe on a pager that reports no item positions (YouTube's current Shorts player sends
      * its scroll events from `reel_player_underlay` with -1/-1), called once the burst of events
      * from one swipe has gone quiet. Identity comes from the Short now on screen ([fingerprint]:
-     * its channel and caption): a new one counts, the one already showing (a drag that snapped
-     * back) or one seen before (swiping back up) doesn't. Without a readable fingerprint it falls
-     * back to at most one count per [fallbackIntervalMs].
+     * its channel and caption): a new one counts, one seen before (swiping back up) doesn't. An
+     * identity that repeats on consecutive swipes is static text, not the Short's own: it is
+     * marked ambiguous and never used again. Without a usable fingerprint it falls back to at
+     * most one count per [fallbackIntervalMs], so the count can never freeze.
      */
     fun onIndexlessSwipe(platform: Platform, now: Long, fingerprint: String?, countable: Boolean = true): Boolean {
         val m = memoryFor(platform, now)
         dirty = true
-        val fp = fingerprint?.let(::key)?.takeUnless { it in m.ambiguous } ?: return countable && debounced(m, now, fallbackIntervalMs)
-        if (fp == m.lastFingerprint) return false // still the same Short
+        val fp = fingerprint?.let(::key)?.takeUnless { it in m.ambiguous }
+        if (fp == null) {
+            // Nothing usable to identify this Short: whatever was last on screen is gone.
+            m.lastFingerprint = null
+            return countable && debounced(m, now, fallbackIntervalMs)
+        }
+        if (fp == m.lastFingerprint) {
+            // The same identity after a whole swipe: the texts read are static (a label or a
+            // banner that every Short shows), not this Short's own. Trusting them froze the count,
+            // so they're ignored from now on and this swipe counts by time like an unreadable one.
+            m.ambiguous[fp] = Unit
+            m.lastFingerprint = null
+            return countable && debounced(m, now, fallbackIntervalMs)
+        }
         m.lastFingerprint = fp
         val rewatch = fp in m.seen
         m.seen[fp] = Unit
