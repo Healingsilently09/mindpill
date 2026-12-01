@@ -33,11 +33,15 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -369,6 +373,9 @@ fun Modifier.glassSource(state: HazeState?, layer: Float): Modifier =
  */
 const val LIVE_BLUR_ENABLED = false
 
+/** The backdrop's light pools are painted at 1/[BACKDROP_SCALE] resolution and scaled up. */
+private const val BACKDROP_SCALE = 4f
+
 /** Live-blur input resolution: a third of the pixels, plenty for a soft frosted blur. */
 internal const val LIVE_INPUT_SCALE = 0.35f
 
@@ -393,27 +400,28 @@ private fun BackdropLayer(p: MindPalette) {
         Modifier
             .fillMaxSize()
             .glassSource(owner, GlassLayer.BACKDROP)
-            // Its own offscreen layer: the four full-screen gradients are rendered into a texture
-            // once (per size or palette) and then reused as one bitmap every frame, instead of
-            // being re-filled under every scroll and swipe.
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            // The four soft light pools are painted once (per size or palette) into a small
+            // bitmap at a quarter of the screen's resolution, and each frame just draws that one
+            // bitmap stretched to full size: smooth gradients lose nothing when scaled up, and
+            // there's no offscreen layer or four full-screen gradient fills on every frame.
             .drawWithCache {
-                val w = size.width
-                val h = size.height
-                fun orb(color: Color, x: Float, y: Float, r: Float) =
-                    Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = Offset(x, y), radius = r)
-                // A soft mesh of four light pools, so translucent glass always has colour to show.
-                val amber = orb(p.OrbAmber, w * 0.12f, h * 0.06f, w * 0.9f)
-                val sky = orb(p.OrbSky, w * 0.95f, h * 0.12f, w * 0.7f)
-                val rose = orb(p.OrbRose, w * 1.05f, h * 0.5f, w * 0.8f)
-                val violet = orb(p.OrbViolet, w * 0.1f, h * 0.92f, w * 0.95f)
-                onDrawBehind {
+                val bw = (size.width / BACKDROP_SCALE).toInt().coerceAtLeast(1)
+                val bh = (size.height / BACKDROP_SCALE).toInt().coerceAtLeast(1)
+                val bitmap = ImageBitmap(bw, bh)
+                CanvasDrawScope().draw(this, layoutDirection, Canvas(bitmap), Size(bw.toFloat(), bh.toFloat())) {
+                    val w = this.size.width
+                    val h = this.size.height
+                    fun orb(color: Color, x: Float, y: Float, r: Float) =
+                        Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = Offset(x, y), radius = r)
+                    // A soft mesh of four light pools, so translucent glass always has colour to show.
                     drawRect(p.Background)
-                    drawRect(amber)
-                    drawRect(sky)
-                    drawRect(rose)
-                    drawRect(violet)
+                    drawRect(orb(p.OrbAmber, w * 0.12f, h * 0.06f, w * 0.9f))
+                    drawRect(orb(p.OrbSky, w * 0.95f, h * 0.12f, w * 0.7f))
+                    drawRect(orb(p.OrbRose, w * 1.05f, h * 0.5f, w * 0.8f))
+                    drawRect(orb(p.OrbViolet, w * 0.1f, h * 0.92f, w * 0.95f))
                 }
+                val full = IntSize(size.width.toInt(), size.height.toInt())
+                onDrawBehind { drawImage(bitmap, dstSize = full, filterQuality = FilterQuality.Low) }
             },
     )
 }

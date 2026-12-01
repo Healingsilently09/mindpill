@@ -311,7 +311,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                     // quick burst of events. Wait until it goes quiet, then identify the Short on
                     // screen and count it once (see onIndexlessSwipe).
                     source?.recycleCompat()
-                    scheduleIndexlessSettle(platform, scrollDeltaY(event))
+                    scheduleIndexlessSettle(platform, scrollDeltaY(event), event.scrollY, event.maxScrollY)
                     return
                 }
                 val settled = from >= 0 && (to < 0 || to == from) || (from < 0 && to >= 0)
@@ -334,17 +334,36 @@ class MindPillAccessibilityService : AccessibilityService() {
     private var indexlessPlatform: Platform? = null
     /** When the current burst of position-less scroll events began (uptime ms; 0 = no burst). */
     private var indexlessBurstStart = 0L
-    /** Net vertical scroll of the current burst: > 0 forward (next Short), < 0 back up, 0 unknown. */
+    /** Signal 1: net vertical scroll the events reported (> 0 forward, < 0 back up, 0 unknown). */
     private var indexlessDeltaY = 0
+    /** Signal 2: the scrolled view's own offset at the first and the latest event (-1 = not reported). */
+    private var indexlessFirstScrollY = -1
+    private var indexlessLastScrollY = -1
+    /** Signal 3: where the pages were on screen while the swipe moved them (+1 forward, -1 back, 0 unknown). */
+    @Volatile private var indexlessVisualDir = 0
+    private var visualJob: Job? = null
+
     private val indexlessSettle = Runnable {
         val p = indexlessPlatform ?: return@Runnable
-        val forward = when {
-            indexlessDeltaY > 0 -> true
-            indexlessDeltaY < 0 -> false
-            else -> null // the app didn't report a direction
+        val scrolled = if (indexlessFirstScrollY >= 0 && indexlessLastScrollY >= 0) indexlessLastScrollY - indexlessFirstScrollY else 0
+        // The first signal that says anything decides; none = unknown, and an unknown direction
+        // never adds a count for a Short already seen or unreadable (see onIndexlessSwipe).
+        val sign = when {
+            indexlessDeltaY != 0 -> indexlessDeltaY
+            scrolled != 0 -> scrolled
+            else -> indexlessVisualDir
         }
+        val forward = when {
+            sign > 0 -> true
+            sign < 0 -> false
+            else -> null
+        }
+        CountingLog.add("${p.name} swipe direction: dY=$indexlessDeltaY scrollY=$scrolled pages=$indexlessVisualDir -> ${forward ?: "?"}")
         indexlessBurstStart = 0L
         indexlessDeltaY = 0
+        indexlessFirstScrollY = -1
+        indexlessLastScrollY = -1
+        indexlessVisualDir = 0
         counterOps.trySend(CounterOp.IndexlessSwipe(p, System.currentTimeMillis(), forward))
     }
 
@@ -356,19 +375,79 @@ class MindPillAccessibilityService : AccessibilityService() {
      * Restarts the quiet timer on every event of a position-less swipe, so it fires once the burst
      * ends, but never later than [INDEXLESS_MAX_WAIT_MS] after the burst began: an app that keeps
      * sending scroll events (autoplay, an animated overlay) would otherwise postpone the settle
-     * forever and the count would freeze.
+     * forever and the count would freeze. At the burst's first event it also starts watching the
+     * pages move, the direction signal that works even when the app reports no scroll amounts.
      */
-    private fun scheduleIndexlessSettle(platform: Platform, deltaY: Int) {
+    private fun scheduleIndexlessSettle(platform: Platform, deltaY: Int, scrollY: Int, maxScrollY: Int) {
         val now = SystemClock.uptimeMillis()
         if (indexlessBurstStart == 0L || indexlessPlatform != platform) {
             indexlessBurstStart = now
             indexlessDeltaY = 0
+            indexlessFirstScrollY = -1
+            indexlessLastScrollY = -1
+            indexlessVisualDir = 0
+            visualJob?.cancel()
+            visualJob = scope.launch {
+                val dir = withContext(nodeDispatcher) {
+                    try {
+                        pagesMoving(platform)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        0
+                    }
+                }
+                indexlessVisualDir = dir
+            }
         }
         indexlessDeltaY += deltaY
+        if (maxScrollY > 0 && scrollY >= 0) {
+            if (indexlessFirstScrollY < 0) indexlessFirstScrollY = scrollY
+            indexlessLastScrollY = scrollY
+        }
         indexlessPlatform = platform
         handler.removeCallbacks(indexlessSettle)
         val untilCap = indexlessBurstStart + INDEXLESS_MAX_WAIT_MS - now
         handler.postDelayed(indexlessSettle, minOf(INDEXLESS_QUIET_MS, untilCap).coerceAtLeast(0L))
+    }
+
+    /**
+     * Which way the pages are moving, read from the screen itself: while a swipe is in motion two
+     * pages are visible. The one covering most of the screen is the Short being left; if the
+     * other one sits below it, the next Short is coming up (forward, +1); above it, you're going
+     * back (-1). Looks a few times in the first ~150 ms (until two pages are visible); 0 if it
+     * can't tell. A handful of fetches, off the main thread.
+     */
+    private suspend fun pagesMoving(platform: Platform): Int {
+        repeat(DIRECTION_SAMPLES) { attempt ->
+            if (attempt > 0) delay(DIRECTION_SAMPLE_GAP_MS)
+            val window = appRoot(platform.packageName) ?: return 0
+            val pages = ArrayList<Rect>(4)
+            try {
+                for (id in SurfaceIds.pageIds(platform)) {
+                    val nodes = window.findAccessibilityNodeInfosByViewId(id).orEmpty()
+                    for (node in nodes) {
+                        if (node.isVisibleToUser) {
+                            val r = Rect()
+                            node.getBoundsInScreen(r)
+                            if (r.width() > 0 && r.height() > 0) pages += r
+                        }
+                        node.recycleCompat()
+                    }
+                    if (pages.size >= 2) break
+                    pages.clear()
+                }
+            } finally {
+                window.recycleCompat()
+            }
+            if (pages.size >= 2) {
+                pages.sortByDescending { it.width().toLong() * it.height() }
+                val leaving = pages[0]
+                val other = pages[1]
+                return if (other.centerY() > leaving.centerY()) 1 else -1
+            }
+        }
+        return 0
     }
 
     /**
@@ -1245,6 +1324,9 @@ class MindPillAccessibilityService : AccessibilityService() {
         const val INDEXLESS_QUIET_MS = 450L
         /** A position-less swipe settles at most this long after its first event, quiet or not. */
         const val INDEXLESS_MAX_WAIT_MS = 1_200L
+        /** Looks at the moving pages this many times, this far apart, to tell a swipe's direction. */
+        const val DIRECTION_SAMPLES = 4
+        const val DIRECTION_SAMPLE_GAP_MS = 40L
         const val MAX_PLAYER_NODES = 160
         const val RECHECK_FIRST_MS = 300L
         const val RECHECK_LAST_MS = 700L

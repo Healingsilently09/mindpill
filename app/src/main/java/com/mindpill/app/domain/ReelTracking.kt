@@ -136,9 +136,11 @@ class SwipeCounter(
      * from one swipe has gone quiet. Identity comes from the Short now on screen ([fingerprint]:
      * its channel and caption): a new one counts, one seen before (swiping back up) doesn't. An
      * identity that repeats on consecutive swipes is static text, not the Short's own: it is
-     * marked ambiguous and never used again. Without a usable fingerprint it falls back to at
-     * most one count per [fallbackIntervalMs], so the count can never freeze. [forward] is the
-     * swipe's direction when the app reported it (false = back up): a back swipe never counts.
+     * marked ambiguous and never used again. [forward] is the swipe's direction when it could be
+     * told (false = back up, null = unknown). A swipe that isn't known to go forward never counts
+     * unless it shows a Short never seen before: back swipes, unreadable Shorts and repeats with
+     * no direction all stay at the current count. Known-forward swipes without a usable identity
+     * count by time (at most one per [fallbackIntervalMs]), so the count can't freeze either.
      */
     fun onIndexlessSwipe(
         platform: Platform,
@@ -158,19 +160,20 @@ class SwipeCounter(
             return false
         }
         if (fp == null) {
-            // Nothing usable to identify this Short: whatever was last on screen is gone.
-            m.lastFingerprint = null
-            return countable && debounced(m, now, fallbackIntervalMs)
-        }
-        if (fp == m.lastFingerprint) {
-            // The same identity after a whole swipe: the texts read are static (a label or a
-            // banner that every Short shows), not this Short's own. Trusting them froze the count,
-            // so they're ignored from now on. This swipe counts by time only when it surely went
-            // forward: with no direction it may just as well be a swipe back (or a drag that
-            // snapped back) onto a Short already seen, which must never add one.
-            m.ambiguous[fp] = Unit
+            // Nothing usable to identify this Short: whatever was last on screen is gone. Without
+            // an identity only a swipe known to go forward counts; an unknown direction may be a
+            // swipe back (59 -> 60 -> back must stay 60).
             m.lastFingerprint = null
             return forward == true && countable && debounced(m, now, fallbackIntervalMs)
+        }
+        if (fp == m.lastFingerprint) {
+            // The same identity after a swipe: either a drag that snapped back to the same Short
+            // (it even looks like a forward swipe while it moves), or static text (a label every
+            // Short shows). Neither adds one. The text is marked ambiguous, so if it was static,
+            // the next swipes count without it (by direction and time) and nothing freezes.
+            m.ambiguous[fp] = Unit
+            m.lastFingerprint = null
+            return false
         }
         m.lastFingerprint = fp
         val rewatch = fp in m.seen

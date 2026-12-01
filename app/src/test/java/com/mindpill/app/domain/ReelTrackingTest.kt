@@ -403,9 +403,30 @@ class ReelTrackingTest {
         assertFalse(c.onIndexlessSwipe(yt, t, a)); t += 5_000  // swipe back up to A: a rewatch
         assertFalse(c.onIndexlessSwipe(yt, t, b)); t += 5_000  // and down to B again
         assertTrue(c.onIndexlessSwipe(yt, t, d)); t += 5_000   // a new one
-        // Nothing readable: at most one per swipe interval.
-        assertTrue(c.onIndexlessSwipe(yt, t, null))
-        assertFalse(c.onIndexlessSwipe(yt, t + 200, null))
+        // Nothing readable, swipe known to go forward: at most one per swipe interval.
+        assertTrue(c.onIndexlessSwipe(yt, t, null, forward = true))
+        assertFalse(c.onIndexlessSwipe(yt, t + 200, null, forward = true))
+        // Nothing readable and no direction: could be a swipe back, never +1.
+        assertFalse(c.onIndexlessSwipe(yt, t + 5_000, null))
+    }
+
+    @Test fun `59 then 60 then a swipe back stays at 60, readable or not`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        var t = 10_000L
+        var count = 59
+        val s59 = ReelFingerprint.ofPlayer(listOf("@a", "short fifty nine caption"))
+        val s60 = ReelFingerprint.ofPlayer(listOf("@b", "short sixty caption here"))
+        c.onIndexlessSwipe(yt, t, s59, forward = true); t += 3_000
+        if (c.onIndexlessSwipe(yt, t, s60, forward = true)) count++; t += 3_000
+        assertEquals(60, count)
+        // Back up, every way it can look: known direction, unknown direction, unreadable.
+        if (c.onIndexlessSwipe(yt, t, s59, forward = false)) count++; t += 3_000
+        if (c.onIndexlessSwipe(yt, t, s60)) count++; t += 3_000
+        if (c.onIndexlessSwipe(yt, t, s59)) count++; t += 3_000
+        if (c.onIndexlessSwipe(yt, t, null)) count++; t += 3_000
+        if (c.onIndexlessSwipe(yt, t, null, forward = false)) count++
+        assertEquals(60, count)
     }
 
     @Test fun `a swipe back with no direction onto the short just seen never adds one`() {
@@ -416,8 +437,9 @@ class ReelTrackingTest {
         val b = ReelFingerprint.ofPlayer(listOf("@two", "second caption long enough"))
         assertTrue(c.onIndexlessSwipe(yt, t, a)); t += 3_000
         assertTrue(c.onIndexlessSwipe(yt, t, b)); t += 3_000
-        // A drag that snapped back to B (or a read that still saw B): no direction, no +1.
-        assertFalse(c.onIndexlessSwipe(yt, t, b)); t += 3_000
+        // A drag that snapped back to B (or a read that still saw B): no +1, even though the
+        // pages looked like they were moving forward.
+        assertFalse(c.onIndexlessSwipe(yt, t, b, forward = true)); t += 3_000
         assertFalse(c.onIndexlessSwipe(yt, t, a)) // back up to A: a rewatch
     }
 
@@ -463,15 +485,15 @@ class ReelTrackingTest {
         // Same identity again with no known direction: could be a swipe back, so no +1; but the
         // text is now known to be static (ambiguous)...
         assertFalse(c.onIndexlessSwipe(yt, t, banner)); t += 3_000
-        // ...so from here on every swipe counts by time: the count never freezes.
+        // ...so from here on every swipe known to go forward counts by time: no freeze.
         repeat(10) {
-            assertTrue(c.onIndexlessSwipe(yt, t, banner))
+            assertTrue(c.onIndexlessSwipe(yt, t, banner, forward = true))
             t += 3_000
         }
         // Real identities still work alongside it, rewatches included.
         val x = ReelFingerprint.ofPlayer(listOf("@creator", "A caption that is long enough"))
         assertTrue(c.onIndexlessSwipe(yt, t, x)); t += 3_000
-        assertTrue(c.onIndexlessSwipe(yt, t, banner)); t += 3_000
+        assertTrue(c.onIndexlessSwipe(yt, t, banner, forward = true)); t += 3_000
         assertFalse(c.onIndexlessSwipe(yt, t, x))
     }
 
