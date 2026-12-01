@@ -33,6 +33,11 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -265,7 +270,25 @@ fun Modifier.glass(
         } else {
             this
         }
-        lifted.clip(shape).background(brushes.body, shape).glassFinish(brushes, shape)
+        lifted.clip(shape).glassSurface(brushes, shape)
+    }
+}
+
+/**
+ * The whole glass surface in one cached draw: body, top sheen and rim share one outline built
+ * once per size (drawWithCache), instead of three separate modifiers each re-creating the shape's
+ * outline. The rim is inset by half its width so the clip never shaves it.
+ */
+private fun Modifier.glassSurface(brushes: GlassBrushes, shape: Shape, rim: Dp = 1.dp): Modifier = this.drawWithCache {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val rimPx = rim.toPx()
+    val inset = rimPx / 2f
+    val rimOutline = shape.createOutline(Size(size.width - rimPx, size.height - rimPx), layoutDirection, this)
+    val rimStroke = Stroke(width = rimPx)
+    onDrawBehind {
+        drawOutline(outline, brushes.body)
+        drawOutline(outline, brushes.sheen)
+        translate(inset, inset) { drawOutline(rimOutline, brushes.rim, style = rimStroke) }
     }
 }
 
@@ -286,12 +309,12 @@ private class GlassBrushes(palette: MindPalette, strong: Boolean, level: Float) 
         0.55f to Color.Transparent,
     )
     // Specular rim: a crisp highlight on the top edge fading to a faint line at the bottom. Strong
-    // glass (the tab bar, dialogs) wears the brand edge instead: a cyan-to-mint light along its rim.
+    // glass (the tab bar, dialogs) wears the brand edge instead: a coral light along its rim.
     val rim: Brush = if (strong) {
         Brush.horizontalGradient(
-            0f to Brand.Cyan.copy(alpha = if (palette.IsDark) 0.55f else 0.45f),
+            0f to Brand.Coral.copy(alpha = if (palette.IsDark) 0.55f else 0.45f),
             0.5f to palette.GlassRimTop.copy(alpha = palette.GlassRimTop.alpha * 0.6f),
-            1f to Brand.Mint.copy(alpha = if (palette.IsDark) 0.50f else 0.40f),
+            1f to Brand.CoralSoft.copy(alpha = if (palette.IsDark) 0.45f else 0.40f),
         )
     } else {
         Brush.verticalGradient(
@@ -370,6 +393,10 @@ private fun BackdropLayer(p: MindPalette) {
         Modifier
             .fillMaxSize()
             .glassSource(owner, GlassLayer.BACKDROP)
+            // Its own offscreen layer: the four full-screen gradients are rendered into a texture
+            // once (per size or palette) and then reused as one bitmap every frame, instead of
+            // being re-filled under every scroll and swipe.
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithCache {
                 val w = size.width
                 val h = size.height
@@ -456,14 +483,14 @@ fun Modifier.fluidPress(interactionSource: InteractionSource): Modifier {
 }
 
 /**
- * A soft brand glow behind the content: radial cyan light fading through mint to nothing. The
+ * A soft brand glow behind the content: radial coral light fading through soft coral to nothing. The
  * gradient is built once per size and colour (drawWithCache) and [intensity] (0..1) is read in the
  * draw phase, so a pulsing glow redraws one cached circle per frame: no allocation, no
  * recomposition. Not clipped by the content's bounds, so give it room (or a parent that doesn't clip).
  */
 fun Modifier.glow(
-    color: Color = Brand.Cyan,
-    secondary: Color = Brand.Mint,
+    color: Color = Brand.Coral,
+    secondary: Color = Brand.CoralSoft,
     radiusScale: Float = 0.75f,
     intensity: () -> Float = { 1f },
 ): Modifier = this.drawWithCache {

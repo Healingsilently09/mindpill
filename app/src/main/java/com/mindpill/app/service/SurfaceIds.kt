@@ -42,6 +42,18 @@ object SurfaceIds {
 
     fun playerIds(platform: Platform): List<String> = reelPlayers.getValue(platform).map { "${platform.packageName}:id/$it" }
 
+    /**
+     * The view that holds one Short/Reel page (its video plus its overlay: channel, caption,
+     * buttons), most specific first. Reading texts only inside it keeps toolbars, comment sheets
+     * and the neighbouring prefetched page out of the Short's identity.
+     */
+    private val reelPages: Map<Platform, List<String>> = mapOf(
+        Platform.INSTAGRAM to listOf("clips_viewer_container", "clips_viewer_view_pager"),
+        Platform.YOUTUBE to listOf("reel_player_page_container", "reel_recycler", "shorts_container"),
+    )
+
+    fun pageIds(platform: Platform): List<String> = reelPages.getValue(platform).map { "${platform.packageName}:id/$it" }
+
     fun containerIds(platform: Platform): List<String> =
         reelContainers.getValue(platform).map { "${platform.packageName}:id/$it" }
 

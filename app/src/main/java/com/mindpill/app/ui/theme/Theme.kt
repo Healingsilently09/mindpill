@@ -33,15 +33,15 @@ import com.mindpill.app.domain.UsageStatus
  * current palette through [MindColors] and switches themes without code changes.
  *
  * Glass is a luminous, iOS-style material: *GlassTop/GlassBottom* are a light, translucent body
- * (a cool white veil at night, milky white by day) that lets the backdrop glow through,
+ * (a white veil at night, milky white by day) that lets the backdrop glow through,
  * *GlassSheen* and *GlassRimTop* are the bright top light and specular edge, and *BlurTint* is the
  * tint laid over live-blurred content. *GlassStrong* is the dense body for the nav bar and dialogs.
  *
- * Palette: Midnight Obsidian (#0B0F14) with Cyan (#38BDF8) as the brand colour and Mint
- * (#2DD4BF) as its highlight (Night), and a cool-mist Day with the same cyan/mint identity.
+ * Palette: Charcoal (#0D0D10) with Coral (#FF6B4A) as the brand colour and white text (Night),
+ * and a clean white Day with charcoal ink and a deeper coral for readable accents.
  *
  * Naming (kept from earlier versions so every screen reads the same roles): *Amber* and *Gold*
- * are the brand fills (cyan and mint: rings, bars, switches, indicators); *Accent* is the readable brand
+ * are the brand fills (coral: rings, bars, switches, indicators); *Accent* is the readable brand
  * colour for text and icons; *Glass…* colours build the frosted surfaces.
  */
 @Immutable
@@ -93,85 +93,86 @@ data class MindPalette(
     val BlurGlassOnBackground: Color get() = BlurTint.compositeOver(Background)
 }
 
-/** Brand colours of the Midnight Obsidian theme. */
+/** Brand colours: Charcoal, Coral and white. */
 object Brand {
-    val Cyan = Color(0xFF38BDF8)
-    val Mint = Color(0xFF2DD4BF)
-    val Obsidian = Color(0xFF0B0F14)
+    val Coral = Color(0xFFFF6B4A)
+    /** A soft, light coral for highlights and glows next to [Coral]. */
+    val CoralSoft = Color(0xFFFFB59F)
+    val Charcoal = Color(0xFF0D0D10)
 }
 
 val NightPalette = MindPalette(
     IsDark = true,
-    // Midnight Obsidian: a blue-black night lit by pools of cyan and mint.
-    Background = Brand.Obsidian,
-    OrbAmber = Brand.Cyan.copy(alpha = 0.12f),
-    OrbRose = Color(0xFF6366F1).copy(alpha = 0.07f),
-    OrbViolet = Brand.Mint.copy(alpha = 0.10f),
-    OrbSky = Color(0xFF0EA5E9).copy(alpha = 0.08f),
+    // Charcoal night with warm coral light; white text.
+    Background = Brand.Charcoal,
+    OrbAmber = Brand.Coral.copy(alpha = 0.11f),
+    OrbRose = Color(0xFFFF4D6D).copy(alpha = 0.05f),
+    OrbViolet = Brand.CoralSoft.copy(alpha = 0.06f),
+    OrbSky = Color.White.copy(alpha = 0.025f),
     GlassTop = Color.White.copy(alpha = 0.07f),
     GlassBottom = Color.White.copy(alpha = 0.035f),
-    GlassStrong = Color(0xFF121A24).copy(alpha = 0.95f),
-    BlurTint = Color(0xFF111827).copy(alpha = 0.30f),
-    BlurTintStrong = Color(0xFF0F172A).copy(alpha = 0.60f),
+    GlassStrong = Color(0xFF17171C).copy(alpha = 0.95f),
+    BlurTint = Color(0xFF18181D).copy(alpha = 0.30f),
+    BlurTintStrong = Color(0xFF141418).copy(alpha = 0.60f),
     Shadow = Color.Black.copy(alpha = 0.60f),
     GlassSheen = Color.White.copy(alpha = 0.10f),
-    GlassRimTop = Color(0xFFCFF3FF).copy(alpha = 0.30f),
+    GlassRimTop = Color.White.copy(alpha = 0.28f),
     GlassRimBottom = Color.White.copy(alpha = 0.05f),
-    Dialog = Color(0xFF121A24),
-    Card = Color(0xFF10161E),
+    Dialog = Color(0xFF17171C),
+    Card = Color(0xFF141418),
     CardHigh = Color.White.copy(alpha = 0.06f),
     Track = Color.White.copy(alpha = 0.10f),
     Outline = Color.White.copy(alpha = 0.10f),
     OutlineStrong = Color.White.copy(alpha = 0.28f),
-    Gold = Brand.Mint,
-    Amber = Brand.Cyan,
-    OnAmber = Color(0xFF04121C),
-    Accent = Brand.Cyan,
-    AccentContainer = Color(0xFF0C2A3A),
-    OnAccentContainer = Color(0xFFBAE6FD),
-    TextPrimary = Color(0xFFE6EDF3),
-    TextSecondary = Color(0xFFA3B3C2),
-    TextMuted = Color(0xFF8A9AAB),
-    Good = Color(0xFF34D399),
+    Gold = Brand.CoralSoft,
+    Amber = Brand.Coral,
+    OnAmber = Color(0xFF1A0A05),
+    Accent = Brand.Coral,
+    AccentContainer = Color(0xFF3A1B14),
+    OnAccentContainer = Color(0xFFFFD6CC),
+    TextPrimary = Color(0xFFF5F5F7),
+    TextSecondary = Color(0xFFB4B4BC),
+    TextMuted = Color(0xFF92929B),
+    Good = Color(0xFF4ADE80),
     Caution = Color(0xFFFBBF24),
     Over = Color(0xFFF87171),
     Instagram = Color(0xFFF472B6),
-    YouTube = Color(0xFFFF6B6B),
+    YouTube = Color(0xFFFF5A5F),
     Night = Color(0xFFA78BFA),
 )
 
 val DayPalette = MindPalette(
     IsDark = false,
-    // The same identity by day: a cool mist with soft cyan and mint light; deeper ink for text.
-    Background = Color(0xFFEEF4F8),
-    OrbAmber = Brand.Cyan.copy(alpha = 0.30f),
-    OrbRose = Color(0xFF6366F1).copy(alpha = 0.12f),
-    OrbViolet = Brand.Mint.copy(alpha = 0.28f),
-    OrbSky = Color(0xFF7DD3FC).copy(alpha = 0.30f),
-    GlassTop = Color.White.copy(alpha = 0.55f),
-    GlassBottom = Color.White.copy(alpha = 0.42f),
-    GlassStrong = Color(0xFFF8FBFD).copy(alpha = 0.95f),
-    BlurTint = Color.White.copy(alpha = 0.36f),
-    BlurTintStrong = Color(0xFFF8FBFD).copy(alpha = 0.55f),
-    Shadow = Color(0xFF0F172A).copy(alpha = 0.16f),
-    GlassSheen = Color.White.copy(alpha = 0.75f),
+    // Clean white UI with charcoal ink and coral as the brand colour.
+    Background = Color(0xFFF7F7F8),
+    OrbAmber = Brand.Coral.copy(alpha = 0.14f),
+    OrbRose = Color(0xFFFF4D6D).copy(alpha = 0.06f),
+    OrbViolet = Brand.CoralSoft.copy(alpha = 0.18f),
+    OrbSky = Color.White.copy(alpha = 0.60f),
+    GlassTop = Color.White.copy(alpha = 0.70f),
+    GlassBottom = Color.White.copy(alpha = 0.60f),
+    GlassStrong = Color.White.copy(alpha = 0.96f),
+    BlurTint = Color.White.copy(alpha = 0.40f),
+    BlurTintStrong = Color.White.copy(alpha = 0.60f),
+    Shadow = Color(0xFF111114).copy(alpha = 0.14f),
+    GlassSheen = Color.White.copy(alpha = 0.80f),
     GlassRimTop = Color.White,
-    GlassRimBottom = Color(0xFF0F172A).copy(alpha = 0.07f),
-    Dialog = Color(0xFFF8FBFD),
-    Card = Color(0xFFF8FBFD),
-    CardHigh = Color(0xFF0F172A).copy(alpha = 0.05f),
-    Track = Color(0xFF0F172A).copy(alpha = 0.08f),
-    Outline = Color(0xFF0F172A).copy(alpha = 0.10f),
-    OutlineStrong = Color(0xFF0F172A).copy(alpha = 0.30f),
-    Gold = Color(0xFF0F766E),
-    Amber = Color(0xFF0EA5E9),
-    OnAmber = Color(0xFF04121C),
-    Accent = Color(0xFF0369A1),
-    AccentContainer = Color(0xFFD6EEFB),
-    OnAccentContainer = Color(0xFF0C4A6E),
-    TextPrimary = Color(0xFF0F172A),
-    TextSecondary = Color(0xFF334155),
-    TextMuted = Color(0xFF475569),
+    GlassRimBottom = Color(0xFF111114).copy(alpha = 0.07f),
+    Dialog = Color.White,
+    Card = Color.White,
+    CardHigh = Color(0xFF111114).copy(alpha = 0.04f),
+    Track = Color(0xFF111114).copy(alpha = 0.08f),
+    Outline = Color(0xFF111114).copy(alpha = 0.10f),
+    OutlineStrong = Color(0xFF111114).copy(alpha = 0.28f),
+    Gold = Color(0xFFD9480F),
+    Amber = Brand.Coral,
+    OnAmber = Color(0xFF1A0A05),
+    Accent = Color(0xFFC2401F),
+    AccentContainer = Color(0xFFFFE4DC),
+    OnAccentContainer = Color(0xFF7A2410),
+    TextPrimary = Color(0xFF111114),
+    TextSecondary = Color(0xFF3F3F46),
+    TextMuted = Color(0xFF52525B),
     Good = Color(0xFF047857),
     Caution = Color(0xFF92400E),
     Over = Color(0xFFB91C1C),

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Floating pill, Midnight Obsidian. Fallback when cross-window blur is unavailable: a denser tint keeps the count readable over busy video.
+  Floating pill, Charcoal and Coral. Fallback when cross-window blur is unavailable: a denser tint keeps the count readable over busy video.
   The first layer's rounded shape also defines the outline that the system background blur is clipped to.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
@@ -8,14 +8,14 @@
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="100dp" />
-            <gradient android:angle="270" android:startColor="#D90B0F14" android:endColor="#E6070A0E" />
+            <gradient android:angle="270" android:startColor="#D90D0D10" android:endColor="#E6080809" />
         </shape>
     </item>
-    <!-- Glow: a faint cyan-to-mint wash from the left edge -->
+    <!-- Glow: a faint coral wash from the left edge -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="100dp" />
-            <gradient android:angle="0" android:startColor="#2638BDF8" android:centerColor="#0D2DD4BF" android:endColor="#002DD4BF" />
+            <gradient android:angle="0" android:startColor="#26FF6B4A" android:centerColor="#0DFFB59F" android:endColor="#00FFB59F" />
         </shape>
     </item>
     <!-- Sheen: soft light falling from the top edge -->
@@ -25,11 +25,11 @@
             <gradient android:angle="270" android:startColor="#38FFFFFF" android:centerColor="#0AFFFFFF" android:endColor="#00FFFFFF" />
         </shape>
     </item>
-    <!-- Rim: a crisp cyan edge -->
+    <!-- Rim: a crisp coral edge -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="100dp" />
-            <stroke android:width="1dp" android:color="#8038BDF8" />
+            <stroke android:width="1dp" android:color="#80FF6B4A" />
         </shape>
     </item>
 </layer-list>

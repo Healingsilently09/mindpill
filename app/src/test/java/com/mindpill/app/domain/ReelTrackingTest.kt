@@ -408,6 +408,19 @@ class ReelTrackingTest {
         assertFalse(c.onIndexlessSwipe(yt, t + 200, null))
     }
 
+    @Test fun `a swipe back with no direction onto the short just seen never adds one`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        var t = 10_000L
+        val a = ReelFingerprint.ofPlayer(listOf("@one", "first caption long enough"))
+        val b = ReelFingerprint.ofPlayer(listOf("@two", "second caption long enough"))
+        assertTrue(c.onIndexlessSwipe(yt, t, a)); t += 3_000
+        assertTrue(c.onIndexlessSwipe(yt, t, b)); t += 3_000
+        // A drag that snapped back to B (or a read that still saw B): no direction, no +1.
+        assertFalse(c.onIndexlessSwipe(yt, t, b)); t += 3_000
+        assertFalse(c.onIndexlessSwipe(yt, t, a)) // back up to A: a rewatch
+    }
+
     @Test fun `a back swipe never counts, with or without readable text`() {
         val c = SwipeCounter()
         val yt = Platform.YOUTUBE
@@ -447,7 +460,10 @@ class ReelTrackingTest {
         // The only readable text is a banner every Short shows: the same "identity" each time.
         val banner = ReelFingerprint.ofPlayer(listOf("@youtube", "Watch more Shorts on YouTube"))
         assertTrue(c.onIndexlessSwipe(yt, t, banner)); t += 3_000  // first swipe counts
-        // Same identity after a real swipe: static text, marked ambiguous, counted by time.
+        // Same identity again with no known direction: could be a swipe back, so no +1; but the
+        // text is now known to be static (ambiguous)...
+        assertFalse(c.onIndexlessSwipe(yt, t, banner)); t += 3_000
+        // ...so from here on every swipe counts by time: the count never freezes.
         repeat(10) {
             assertTrue(c.onIndexlessSwipe(yt, t, banner))
             t += 3_000

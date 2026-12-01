@@ -1,5 +1,9 @@
 package com.mindpill.app.ui.screens
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.*
 import com.mindpill.app.ui.TodayState
 import kotlinx.coroutines.launch
@@ -208,28 +212,8 @@ private fun FeedPager(s: TodayState, onLimit: (Platform, Int) -> Unit, onEdit: (
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             feeds.forEachIndexed { i, feed ->
-                val selected = pager.currentPage == i
-                val brand = if (feed.platform == Platform.INSTAGRAM) MindColors.Instagram else MindColors.YouTube
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (selected) brand.copy(alpha = 0.18f) else Color.Transparent)
-                        .clickable(role = Role.Tab, onClickLabel = "Show ${feed.platform.feedName}") {
-                            scope.launch { pager.animateScrollToPage(i, animationSpec = MindMotion.screen()) }
-                        }
-                        .semantics { this.selected = selected }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "${feed.platform.displayName} · ${feed.count}/${feed.limit}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) brand else MindColors.TextSecondary,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
+                FeedTab(feed, pager, i, Modifier.weight(1f)) {
+                    scope.launch { pager.animateScrollToPage(i, animationSpec = MindMotion.screen()) }
                 }
             }
         }
@@ -248,6 +232,34 @@ private fun FeedPager(s: TodayState, onLimit: (Platform, Int) -> Unit, onEdit: (
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/**
+ * One segment of the feed tabs. Whether it's selected is derived from the pager inside this
+ * segment, so a swipe recomposes only the two segments that flip (not the whole Today screen).
+ */
+@Composable
+private fun FeedTab(feed: FeedToday, pager: PagerState, index: Int, modifier: Modifier, onClick: () -> Unit) {
+    val selected by remember(pager, index) { derivedStateOf { pager.currentPage == index } }
+    val brand = if (feed.platform == Platform.INSTAGRAM) MindColors.Instagram else MindColors.YouTube
+    Box(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) brand.copy(alpha = 0.18f) else Color.Transparent)
+            .clickable(role = Role.Tab, onClickLabel = "Show ${feed.platform.feedName}", onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "${feed.platform.displayName} · ${feed.count}/${feed.limit}",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) brand else MindColors.TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }
 

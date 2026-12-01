@@ -165,10 +165,12 @@ class SwipeCounter(
         if (fp == m.lastFingerprint) {
             // The same identity after a whole swipe: the texts read are static (a label or a
             // banner that every Short shows), not this Short's own. Trusting them froze the count,
-            // so they're ignored from now on and this swipe counts by time like an unreadable one.
+            // so they're ignored from now on. This swipe counts by time only when it surely went
+            // forward: with no direction it may just as well be a swipe back (or a drag that
+            // snapped back) onto a Short already seen, which must never add one.
             m.ambiguous[fp] = Unit
             m.lastFingerprint = null
-            return countable && debounced(m, now, fallbackIntervalMs)
+            return forward == true && countable && debounced(m, now, fallbackIntervalMs)
         }
         m.lastFingerprint = fp
         val rewatch = fp in m.seen

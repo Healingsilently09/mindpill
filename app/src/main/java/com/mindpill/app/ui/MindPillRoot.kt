@@ -231,7 +231,7 @@ private fun LaunchSplash() {
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(contentAlignment = Alignment.Center) {
-                // Cyan/mint halo breathing behind the brain (cached gradient, alpha-only per frame).
+                // Coral halo breathing behind the brain (cached gradient, alpha-only per frame).
                 Spacer(Modifier.size(220.dp).glow(radiusScale = 0.5f, intensity = { pulse.value * logo.value.coerceAtMost(1f) }))
                 Image(
                     painter = painterResource(com.mindpill.app.R.drawable.brain_happy),
@@ -423,8 +423,8 @@ private fun PushedScreen(
 
 /**
  * The tabs as one swipeable pager: swipe the content, tap a tab, or drag along the tab bar.
- * The page on screen and its two neighbours are composed (a swipe never builds a screen mid-
- * gesture); farther tabs keep their scroll position and state saved by the pager.
+ * All tabs stay composed, so switching (swipe, tap or scrub) never builds a screen mid-gesture;
+ * only the visible one runs its idle animations.
  * Live blur pauses while the pager moves, so a swipe is pure GPU translation.
  */
 @Composable
@@ -451,10 +451,11 @@ private fun MainTabs(
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                // The neighbours stay composed (their idle loops stop): measured on a Realme P1 at
-                // 60 Hz, building a whole tab on the first frame of a swipe made 3-4 frames miss
-                // their deadline on every tab change (5-7% janky); pre-built, a swipe only moves.
-                beyondViewportPageCount = 1,
+                // Every tab stays composed (7 tabs: the visible one + 6). Measured on a Realme P1 at
+                // 60 Hz, building a tab on the first frame of a swipe or a tab-bar jump made 3-4
+                // frames miss their deadline on every change; pre-built, any switch only moves
+                // pixels. Hidden tabs' idle loops stop (LocalPageVisible) and they draw nothing.
+                beyondViewportPageCount = Tab.entries.size - 1,
                 key = { Tab.entries[it].name },
             ) { page ->
                 val tab = Tab.entries[page]

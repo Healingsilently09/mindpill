@@ -380,7 +380,19 @@ class MindPillAccessibilityService : AccessibilityService() {
     private class PlayerRead(val texts: List<String>, val all: List<String>, val hasVideo: Boolean)
 
     private suspend fun playerTexts(platform: Platform, budget: FrameBudget): PlayerRead {
-        val root = appRoot(platform.packageName) ?: return PlayerRead(emptyList(), emptyList(), hasVideo = false)
+        val window = appRoot(platform.packageName) ?: return PlayerRead(emptyList(), emptyList(), hasVideo = false)
+        // Scope the read to the Short's own page: the visible, full-screen player page. Only when
+        // the app's ids aren't found does it fall back to the whole window.
+        val page = try {
+            visiblePage(window, platform, budget)
+        } catch (e: CancellationException) {
+            window.recycleCompat()
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        val root = page ?: window
+        if (page != null) window.recycleCompat()
         val texts = ArrayList<String>(16)
         val all = ArrayList<String>(24)
         var hasVideo = false
@@ -414,6 +426,38 @@ class MindPillAccessibilityService : AccessibilityService() {
         return PlayerRead(texts, all, hasVideo)
     }
 
+    /**
+     * The player page now on screen: of the views with the app's page ids, the visible one that
+     * covers most of the screen (the prefetched pages above and below are off screen). Null if none.
+     */
+    private suspend fun visiblePage(window: AccessibilityNodeInfo, platform: Platform, budget: FrameBudget): AccessibilityNodeInfo? {
+        val dm = resources.displayMetrics
+        val screen = Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        val bounds = Rect()
+        for (id in SurfaceIds.pageIds(platform)) {
+            budget.await()
+            val nodes = window.findAccessibilityNodeInfosByViewId(id).orEmpty()
+            var best: AccessibilityNodeInfo? = null
+            var bestArea = 0
+            for (node in nodes) {
+                var keep = false
+                if (node.isVisibleToUser) {
+                    node.getBoundsInScreen(bounds)
+                    val area = if (bounds.intersect(screen)) bounds.width() * bounds.height() else 0
+                    if (area > bestArea && ReelCardClassifier.isFullScreenPager(bounds.width(), bounds.height(), dm.widthPixels, dm.heightPixels)) {
+                        best?.recycleCompat()
+                        best = node
+                        bestArea = area
+                        keep = true
+                    }
+                }
+                if (!keep) node.recycleCompat()
+            }
+            if (best != null) return best
+        }
+        return null
+    }
+
     /** Applies [counterOps] in order; a settled card is read off the main thread first. */
     private suspend fun processCounterOps() {
         for (op in counterOps) {
@@ -445,8 +489,6 @@ class MindPillAccessibilityService : AccessibilityService() {
                     }
                 }
                 var player = read()
-                val fingerprint = ReelFingerprint.ofPlayer(player.texts)
-                val ad = ReelCardClassifier.isAd(player.all)
                 // Only a Short with a real video counts (YouTube also mixes image posts into the
                 // Shorts feed). A player attaching a moment late gets one more look.
                 var verdict = videoGate.firstLook(platform, player.hasVideo)
@@ -455,6 +497,10 @@ class MindPillAccessibilityService : AccessibilityService() {
                     player = read()
                     verdict = videoGate.recheck(platform, player.hasVideo, last = true)
                 }
+                // Identity and ad check from the final read: by then the page has settled, while
+                // the first read can still show the previous Short's texts.
+                val fingerprint = ReelFingerprint.ofPlayer(player.texts)
+                val ad = ReelCardClassifier.isAd(player.all)
                 val video = verdict == VideoGate.Verdict.VIDEO
                 val counted = swipeCounter.onIndexlessSwipe(platform, op.at, fingerprint, countable = !ad && video, forward = op.forward)
                 CountingLog.add(

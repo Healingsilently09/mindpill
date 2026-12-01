@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Midnight Obsidian theme: obsidian background, cyan (#38BDF8) brand, mint (#2DD4BF) highlight. -->
-    <color name="obsidian">#FF0B0F14</color>
-    <color name="card">#FF10161E</color>
-    <color name="amber">#FF38BDF8</color>
-    <color name="gold">#FF2DD4BF</color>
-    <color name="text_primary">#FFE6EDF3</color>
-    <color name="text_secondary">#FFA3B3C2</color>
-    <color name="status_good">#FF34D399</color>
+    <!-- Charcoal (#0D0D10) background, Coral (#FF6B4A) brand, white text. -->
+    <color name="obsidian">#FF0D0D10</color>
+    <color name="card">#FF141418</color>
+    <color name="amber">#FFFF6B4A</color>
+    <color name="gold">#FFFFB59F</color>
+    <color name="text_primary">#FFF5F5F7</color>
+    <color name="text_secondary">#FFB4B4BC</color>
+    <color name="status_good">#FF4ADE80</color>
     <color name="status_caution">#FFFBBF24</color>
     <color name="status_over">#FFF87171</color>
     <!-- Floating pill counter: crisp over any video. -->
@@ -15,7 +15,7 @@
     <color name="pill_text_caution">#FFFFC857</color>
     <color name="pill_text_over">#FFFF5252</color>
     <color name="pill_text_shadow">#CC000000</color>
-    <color name="ic_launcher_background">#FF0B0F14</color>
-    <!-- Window background behind the first frame: day cool mist, night Midnight Obsidian (values-night). -->
-    <color name="app_background">#FFEEF4F8</color>
+    <color name="ic_launcher_background">#FF0D0D10</color>
+    <!-- Window background behind the first frame: day white, night charcoal (values-night). -->
+    <color name="app_background">#FFF7F7F8</color>
 </resources>

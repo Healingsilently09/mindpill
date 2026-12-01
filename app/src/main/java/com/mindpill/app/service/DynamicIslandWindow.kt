@@ -442,7 +442,7 @@ class DynamicIslandWindow(private val context: Context, private val listener: Li
     }
 
     private companion object {
-        const val ACCENT = 0xFF38BDF8.toInt() // brand cyan
+        const val ACCENT = 0xFFFF6B4A.toInt() // brand coral
         const val AUTO_COLLAPSE_MS = 5_000L
         const val EXPANDED_WIDTH_DP = 330f
         const val EXPANDED_HEIGHT_DP = 80f
