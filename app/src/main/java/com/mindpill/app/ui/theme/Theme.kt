@@ -33,15 +33,15 @@ import com.mindpill.app.domain.UsageStatus
  * current palette through [MindColors] and switches themes without code changes.
  *
  * Glass is a luminous, iOS-style material: *GlassTop/GlassBottom* are a light, translucent body
- * (a warm white veil at night, milky white by day) that lets the backdrop glow through,
+ * (a cool white veil at night, milky white by day) that lets the backdrop glow through,
  * *GlassSheen* and *GlassRimTop* are the bright top light and specular edge, and *BlurTint* is the
  * tint laid over live-blurred content. *GlassStrong* is the dense body for the nav bar and dialogs.
  *
- * Palette: calm Soft Beige surfaces with Sage Green as the brand colour (Day), and a deep
- * olive-charcoal Night with soft sage light.
+ * Palette: Midnight Obsidian (#0B0F14) with Cyan (#38BDF8) as the brand colour and Mint
+ * (#2DD4BF) as its highlight (Night), and a cool-mist Day with the same cyan/mint identity.
  *
  * Naming (kept from earlier versions so every screen reads the same roles): *Amber* and *Gold*
- * are the brand fills (sage: rings, bars, switches, indicators); *Accent* is the readable brand
+ * are the brand fills (cyan and mint: rings, bars, switches, indicators); *Accent* is the readable brand
  * colour for text and icons; *Glass…* colours build the frosted surfaces.
  */
 @Immutable
@@ -93,84 +93,91 @@ data class MindPalette(
     val BlurGlassOnBackground: Color get() = BlurTint.compositeOver(Background)
 }
 
+/** Brand colours of the Midnight Obsidian theme. */
+object Brand {
+    val Cyan = Color(0xFF38BDF8)
+    val Mint = Color(0xFF2DD4BF)
+    val Obsidian = Color(0xFF0B0F14)
+}
+
 val NightPalette = MindPalette(
     IsDark = true,
-    // Deep olive-charcoal night, lit by soft sage and sand.
-    Background = Color(0xFF141813),
-    OrbAmber = Color(0xFFC9B48E).copy(alpha = 0.10f),
-    OrbRose = Color(0xFFB89C86).copy(alpha = 0.07f),
-    OrbViolet = Color(0xFF7FA676).copy(alpha = 0.16f),
-    OrbSky = Color(0xFF6E9A92).copy(alpha = 0.10f),
-    GlassTop = Color(0xFFF1F5EC).copy(alpha = 0.085f),
-    GlassBottom = Color(0xFFF1F5EC).copy(alpha = 0.04f),
-    GlassStrong = Color(0xFF22281F).copy(alpha = 0.94f),
-    BlurTint = Color(0xFF252B22).copy(alpha = 0.30f),
-    BlurTintStrong = Color(0xFF222820).copy(alpha = 0.58f),
-    Shadow = Color.Black.copy(alpha = 0.55f),
-    GlassSheen = Color.White.copy(alpha = 0.13f),
-    GlassRimTop = Color.White.copy(alpha = 0.34f),
-    GlassRimBottom = Color.White.copy(alpha = 0.06f),
-    Dialog = Color(0xFF1C211B),
-    Card = Color(0xFF191E18),
+    // Midnight Obsidian: a blue-black night lit by pools of cyan and mint.
+    Background = Brand.Obsidian,
+    OrbAmber = Brand.Cyan.copy(alpha = 0.12f),
+    OrbRose = Color(0xFF6366F1).copy(alpha = 0.07f),
+    OrbViolet = Brand.Mint.copy(alpha = 0.10f),
+    OrbSky = Color(0xFF0EA5E9).copy(alpha = 0.08f),
+    GlassTop = Color.White.copy(alpha = 0.07f),
+    GlassBottom = Color.White.copy(alpha = 0.035f),
+    GlassStrong = Color(0xFF121A24).copy(alpha = 0.95f),
+    BlurTint = Color(0xFF111827).copy(alpha = 0.30f),
+    BlurTintStrong = Color(0xFF0F172A).copy(alpha = 0.60f),
+    Shadow = Color.Black.copy(alpha = 0.60f),
+    GlassSheen = Color.White.copy(alpha = 0.10f),
+    GlassRimTop = Color(0xFFCFF3FF).copy(alpha = 0.30f),
+    GlassRimBottom = Color.White.copy(alpha = 0.05f),
+    Dialog = Color(0xFF121A24),
+    Card = Color(0xFF10161E),
     CardHigh = Color.White.copy(alpha = 0.06f),
     Track = Color.White.copy(alpha = 0.10f),
     Outline = Color.White.copy(alpha = 0.10f),
-    OutlineStrong = Color.White.copy(alpha = 0.30f),
-    Gold = Color(0xFFC4DCB8),
-    Amber = Color(0xFFA3C69A),
-    OnAmber = Color(0xFF142114),
-    Accent = Color(0xFFA9CBA0),
-    AccentContainer = Color(0xFF2A3A28),
-    OnAccentContainer = Color(0xFFCFE4C6),
-    TextPrimary = Color(0xFFEEF1E7),
-    TextSecondary = Color(0xFFB6BCAD),
-    TextMuted = Color(0xFF98A092),
-    Good = Color(0xFF8CCB8E),
-    Caution = Color(0xFFE0B46A),
-    Over = Color(0xFFEC8A7C),
-    Instagram = Color(0xFFE58AAE),
-    YouTube = Color(0xFFE9786C),
-    Night = Color(0xFFA79DEB),
+    OutlineStrong = Color.White.copy(alpha = 0.28f),
+    Gold = Brand.Mint,
+    Amber = Brand.Cyan,
+    OnAmber = Color(0xFF04121C),
+    Accent = Brand.Cyan,
+    AccentContainer = Color(0xFF0C2A3A),
+    OnAccentContainer = Color(0xFFBAE6FD),
+    TextPrimary = Color(0xFFE6EDF3),
+    TextSecondary = Color(0xFFA3B3C2),
+    TextMuted = Color(0xFF8A9AAB),
+    Good = Color(0xFF34D399),
+    Caution = Color(0xFFFBBF24),
+    Over = Color(0xFFF87171),
+    Instagram = Color(0xFFF472B6),
+    YouTube = Color(0xFFFF6B6B),
+    Night = Color(0xFFA78BFA),
 )
 
 val DayPalette = MindPalette(
     IsDark = false,
-    // Soft beige paper with pools of sand, peach and sage.
-    Background = Color(0xFFF3EEE3),
-    OrbAmber = Color(0xFFE7D3B0).copy(alpha = 0.60f),
-    OrbRose = Color(0xFFEBCFB8).copy(alpha = 0.40f),
-    OrbViolet = Color(0xFFA9C5A0).copy(alpha = 0.50f),
-    OrbSky = Color(0xFFBFD5CC).copy(alpha = 0.45f),
-    GlassTop = Color.White.copy(alpha = 0.48f),
-    GlassBottom = Color.White.copy(alpha = 0.38f),
-    GlassStrong = Color(0xFFFBF8F1).copy(alpha = 0.95f),
-    BlurTint = Color.White.copy(alpha = 0.34f),
-    BlurTintStrong = Color(0xFFFBF8F1).copy(alpha = 0.52f),
-    Shadow = Color(0xFF4A4A30).copy(alpha = 0.20f),
+    // The same identity by day: a cool mist with soft cyan and mint light; deeper ink for text.
+    Background = Color(0xFFEEF4F8),
+    OrbAmber = Brand.Cyan.copy(alpha = 0.30f),
+    OrbRose = Color(0xFF6366F1).copy(alpha = 0.12f),
+    OrbViolet = Brand.Mint.copy(alpha = 0.28f),
+    OrbSky = Color(0xFF7DD3FC).copy(alpha = 0.30f),
+    GlassTop = Color.White.copy(alpha = 0.55f),
+    GlassBottom = Color.White.copy(alpha = 0.42f),
+    GlassStrong = Color(0xFFF8FBFD).copy(alpha = 0.95f),
+    BlurTint = Color.White.copy(alpha = 0.36f),
+    BlurTintStrong = Color(0xFFF8FBFD).copy(alpha = 0.55f),
+    Shadow = Color(0xFF0F172A).copy(alpha = 0.16f),
     GlassSheen = Color.White.copy(alpha = 0.75f),
     GlassRimTop = Color.White,
-    GlassRimBottom = Color(0xFF2A2923).copy(alpha = 0.07f),
-    Dialog = Color(0xFFFBF8F1),
-    Card = Color(0xFFFBF8F1),
-    CardHigh = Color(0xFF2A2923).copy(alpha = 0.05f),
-    Track = Color(0xFF2A2923).copy(alpha = 0.08f),
-    Outline = Color(0xFF2A2923).copy(alpha = 0.10f),
-    OutlineStrong = Color(0xFF2A2923).copy(alpha = 0.32f),
-    Gold = Color(0xFF5E7F5A),
-    Amber = Color(0xFF8DAF86),
-    OnAmber = Color(0xFF1B2A1C),
-    Accent = Color(0xFF4A6B48),
-    AccentContainer = Color(0xFFDCE8D4),
-    OnAccentContainer = Color(0xFF2B4229),
-    TextPrimary = Color(0xFF2A2923),
-    TextSecondary = Color(0xFF57554A),
-    TextMuted = Color(0xFF6A675B),
-    Good = Color(0xFF357046),
-    Caution = Color(0xFF8A5C17),
-    Over = Color(0xFFB4453A),
-    Instagram = Color(0xFFB24A75),
-    YouTube = Color(0xFFBE4136),
-    Night = Color(0xFF6A60B8),
+    GlassRimBottom = Color(0xFF0F172A).copy(alpha = 0.07f),
+    Dialog = Color(0xFFF8FBFD),
+    Card = Color(0xFFF8FBFD),
+    CardHigh = Color(0xFF0F172A).copy(alpha = 0.05f),
+    Track = Color(0xFF0F172A).copy(alpha = 0.08f),
+    Outline = Color(0xFF0F172A).copy(alpha = 0.10f),
+    OutlineStrong = Color(0xFF0F172A).copy(alpha = 0.30f),
+    Gold = Color(0xFF0F766E),
+    Amber = Color(0xFF0EA5E9),
+    OnAmber = Color(0xFF04121C),
+    Accent = Color(0xFF0369A1),
+    AccentContainer = Color(0xFFD6EEFB),
+    OnAccentContainer = Color(0xFF0C4A6E),
+    TextPrimary = Color(0xFF0F172A),
+    TextSecondary = Color(0xFF334155),
+    TextMuted = Color(0xFF475569),
+    Good = Color(0xFF047857),
+    Caution = Color(0xFF92400E),
+    Over = Color(0xFFB91C1C),
+    Instagram = Color(0xFFBE185D),
+    YouTube = Color(0xFFB42318),
+    Night = Color(0xFF5B21B6),
 )
 
 val LocalMindPalette = staticCompositionLocalOf { NightPalette }

@@ -1,28 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Frosted-glass pill. Used while the system blurs the app behind the pill (Android 12+), so the body stays very translucent.
+  Floating pill, Midnight Obsidian. Used while the system blurs the app behind the pill (Android 12+), so the body stays translucent.
   The first layer's rounded shape also defines the outline that the system background blur is clipped to.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Body: clean frosted dark tint -->
+    <!-- Body: obsidian tint -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="100dp" />
-            <gradient android:angle="270" android:startColor="#4D161412" android:endColor="#66100E0C" />
+            <gradient android:angle="270" android:startColor="#4D0B0F14" android:endColor="#660B0F14" />
+        </shape>
+    </item>
+    <!-- Glow: a faint cyan-to-mint wash from the left edge -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="100dp" />
+            <gradient android:angle="0" android:startColor="#2638BDF8" android:centerColor="#0D2DD4BF" android:endColor="#002DD4BF" />
         </shape>
     </item>
     <!-- Sheen: soft light falling from the top edge -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="100dp" />
-            <gradient android:angle="270" android:startColor="#47FFFFFF" android:centerColor="#0DFFFFFF" android:endColor="#00FFFFFF" />
+            <gradient android:angle="270" android:startColor="#38FFFFFF" android:centerColor="#0AFFFFFF" android:endColor="#00FFFFFF" />
         </shape>
     </item>
-    <!-- Rim: crisp bright specular edge -->
+    <!-- Rim: a crisp cyan edge -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="100dp" />
-            <stroke android:width="1dp" android:color="#66FFFFFF" />
+            <stroke android:width="1dp" android:color="#8038BDF8" />
         </shape>
     </item>
 </layer-list>

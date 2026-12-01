@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import com.mindpill.app.ui.theme.Brand
 import com.mindpill.app.ui.theme.MindColors
 import com.mindpill.app.ui.theme.MindMotion
 import com.mindpill.app.ui.theme.MindPalette
@@ -284,12 +285,21 @@ private class GlassBrushes(palette: MindPalette, strong: Boolean, level: Float) 
         0.18f to palette.GlassSheen.copy(alpha = palette.GlassSheen.alpha * 0.45f),
         0.55f to Color.Transparent,
     )
-    // Specular rim: a crisp highlight on the top edge fading to a faint line at the bottom.
-    val rim: Brush = Brush.verticalGradient(
-        0f to palette.GlassRimTop,
-        0.35f to palette.GlassRimTop.copy(alpha = palette.GlassRimTop.alpha * 0.4f),
-        1f to palette.GlassRimBottom,
-    )
+    // Specular rim: a crisp highlight on the top edge fading to a faint line at the bottom. Strong
+    // glass (the tab bar, dialogs) wears the brand edge instead: a cyan-to-mint light along its rim.
+    val rim: Brush = if (strong) {
+        Brush.horizontalGradient(
+            0f to Brand.Cyan.copy(alpha = if (palette.IsDark) 0.55f else 0.45f),
+            0.5f to palette.GlassRimTop.copy(alpha = palette.GlassRimTop.alpha * 0.6f),
+            1f to Brand.Mint.copy(alpha = if (palette.IsDark) 0.50f else 0.40f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0f to palette.GlassRimTop,
+            0.35f to palette.GlassRimTop.copy(alpha = palette.GlassRimTop.alpha * 0.4f),
+            1f to palette.GlassRimBottom,
+        )
+    }
     val hazeStyle = HazeStyle(
         backgroundColor = palette.Background,
         tint = HazeTint((if (strong) palette.BlurTintStrong else palette.BlurTint).scaledAlpha(opacity)),
@@ -435,8 +445,39 @@ fun Modifier.fluidPress(interactionSource: InteractionSource): Modifier {
     val scale by androidx.compose.animation.core.animateFloatAsState(
         if (pressed) 0.94f else 1f, MindMotion.bouncy(0.001f), label = "press",
     )
+    // Both values are read inside the layer block (draw phase): a press never recomposes or
+    // re-lays out anything; it's a GPU transform at any refresh rate.
     return this.graphicsLayer {
         scaleX = scale
         scaleY = scale
+        // A touch of dim as it presses in (1 at rest, 0.88 fully pressed).
+        alpha = 1f - (1f - scale) * 2f
+    }
+}
+
+/**
+ * A soft brand glow behind the content: radial cyan light fading through mint to nothing. The
+ * gradient is built once per size and colour (drawWithCache) and [intensity] (0..1) is read in the
+ * draw phase, so a pulsing glow redraws one cached circle per frame: no allocation, no
+ * recomposition. Not clipped by the content's bounds, so give it room (or a parent that doesn't clip).
+ */
+fun Modifier.glow(
+    color: Color = Brand.Cyan,
+    secondary: Color = Brand.Mint,
+    radiusScale: Float = 0.75f,
+    intensity: () -> Float = { 1f },
+): Modifier = this.drawWithCache {
+    val radius = size.minDimension * radiusScale
+    val middle = Offset(size.width / 2f, size.height / 2f)
+    val brush = Brush.radialGradient(
+        0f to color.copy(alpha = 0.42f),
+        0.55f to secondary.copy(alpha = 0.16f),
+        1f to Color.Transparent,
+        center = middle,
+        radius = radius,
+    )
+    onDrawBehind {
+        val a = intensity().coerceIn(0f, 1f)
+        if (a > 0.01f) drawCircle(brush, radius = radius, center = middle, alpha = a)
     }
 }

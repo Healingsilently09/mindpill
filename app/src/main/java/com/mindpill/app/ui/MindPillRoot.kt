@@ -1,5 +1,10 @@
 package com.mindpill.app.ui
 
+import com.mindpill.app.ui.components.glow
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.Image
@@ -199,8 +204,16 @@ private fun LaunchSplash() {
     if (!shown) return
     var leaving by remember { mutableStateOf(false) }
     var entered by remember { mutableStateOf(false) }
-    val alpha by animateFloatAsState(if (leaving) 0f else 1f, tween(260), label = "splash", finishedListener = { if (leaving) shown = false })
-    val logo by animateFloatAsState(if (entered) 1f else 0.86f, MindMotion.bouncy(), label = "logo")
+    // Every motion here is a graphicsLayer transform or a cached glow's alpha, read in the draw
+    // phase: the splash never recomposes or re-lays out while it animates.
+    val alpha = animateFloatAsState(if (leaving) 0f else 1f, tween(260), label = "splash", finishedListener = { if (leaving) shown = false })
+    val logo = animateFloatAsState(if (entered) 1f else 0.82f, MindMotion.bouncy(), label = "logo")
+    val rise = animateFloatAsState(if (entered) 0f else 1f, tween(520, delayMillis = 120, easing = FastOutSlowInEasing), label = "rise")
+    val pulse = rememberInfiniteTransition(label = "glow").animateFloat(
+        initialValue = 0.55f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse",
+    )
     LaunchedEffect(Unit) {
         entered = true
         delay(SPLASH_MS)
@@ -210,22 +223,36 @@ private fun LaunchSplash() {
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { this.alpha = alpha }
+            .graphicsLayer { this.alpha = alpha.value }
             .background(p.Background)
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
             .semantics { contentDescription = "MindPill" },
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(
-                painter = painterResource(com.mindpill.app.R.drawable.brain_happy),
-                contentDescription = null,
-                modifier = Modifier.size(128.dp).graphicsLayer { scaleX = logo; scaleY = logo },
-            )
-            Spacer(Modifier.height(18.dp))
-            Text("MindPill", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = p.TextPrimary)
-            Spacer(Modifier.height(6.dp))
-            Text("Scroll on purpose.", style = MaterialTheme.typography.bodyLarge, color = p.TextSecondary)
+            Box(contentAlignment = Alignment.Center) {
+                // Cyan/mint halo breathing behind the brain (cached gradient, alpha-only per frame).
+                Spacer(Modifier.size(220.dp).glow(radiusScale = 0.5f, intensity = { pulse.value * logo.value.coerceAtMost(1f) }))
+                Image(
+                    painter = painterResource(com.mindpill.app.R.drawable.brain_happy),
+                    contentDescription = null,
+                    modifier = Modifier.size(128.dp).graphicsLayer {
+                        scaleX = logo.value
+                        scaleY = logo.value
+                    },
+                )
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    translationY = rise.value * 24.dp.toPx()
+                    this.alpha = 1f - rise.value
+                },
+            ) {
+                Text("MindPill", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = p.TextPrimary)
+                Spacer(Modifier.height(6.dp))
+                Text("Scroll on purpose.", style = MaterialTheme.typography.bodyLarge, color = p.Accent)
+            }
         }
     }
 }
