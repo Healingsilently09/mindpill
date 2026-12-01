@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +40,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,7 +138,9 @@ fun BrainMascot(mood: BrainMood, modifier: Modifier = Modifier, size: Dp = 140.d
         awake = false
     }
     val tracker = LocalMotionTracker.current
-    val motion = rememberIdleMotion(mood, active = animate && visible && awake && !tracker.scrolling, tracker)
+    // Scrolling is observed inside the animation (not read here), so a scroll starting or stopping
+    // never recomposes the mascot.
+    val motion = rememberIdleMotion(mood, enabled = animate && visible && awake, tracker)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Spacer(
             Modifier.size(size).drawWithCache {
@@ -186,15 +190,25 @@ private class IdleMotion(val bob: Animatable<Float, AnimationVector1D>, val wobb
  * moods that sway run the wobble loop at all.
  */
 @Composable
-private fun rememberIdleMotion(mood: BrainMood, active: Boolean, tracker: MotionTracker): IdleMotion {
+private fun rememberIdleMotion(mood: BrainMood, enabled: Boolean, tracker: MotionTracker): IdleMotion {
     val motion = remember { IdleMotion(Animatable(0.5f), Animatable(0f)) }
-    LaunchedEffect(active, mood) {
+    LaunchedEffect(enabled, mood) {
         // While it moves, live blur is paused (see MotionTracker); it resumes once it rests.
-        tracker.animationStarted()
-        try {
-            if (active) idleLoops(motion, mood) else settle(motion)
-        } finally {
-            tracker.animationStopped()
+        suspend fun tracked(block: suspend () -> Unit) {
+            tracker.animationStarted()
+            try {
+                block()
+            } finally {
+                tracker.animationStopped()
+            }
+        }
+        if (!enabled) {
+            tracked { settle(motion) }
+            return@LaunchedEffect
+        }
+        // Rests while anything scrolls, bobs again once it stops (read as snapshot state here).
+        snapshotFlow { tracker.scrolling }.distinctUntilChanged().collectLatest { scrolling ->
+            tracked { if (scrolling) settle(motion) else idleLoops(motion, mood) }
         }
     }
     return motion
@@ -351,28 +365,35 @@ fun BarChart(
     val max = (values.maxOrNull() ?: 0).coerceAtLeast(1)
     key(values.size) {
         val heights = values.map { v -> animateFloatAsState(v.toFloat() / max, MindMotion.calm(0.001f), label = "bar") }
-        Canvas(modifier.fillMaxWidth().height(height)) {
-            val n = heights.size.coerceAtLeast(1)
-            val slot = size.width / n
-            val barW = (slot * 0.62f).coerceAtLeast(2f)
-            val radius = CornerRadius(barW / 2, barW / 2)
-            heights.forEachIndexed { i, state ->
-                val x = i * slot + (slot - barW) / 2
-                drawRoundRect(color = track, topLeft = Offset(x, 0f), size = Size(barW, size.height), cornerRadius = radius)
-                val h = state.value.coerceIn(0f, 1f) * size.height
-                if (h > 0.5f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            listOf(if (i == highlight) gold else barColor, barColor.copy(alpha = 0.55f)),
-                            startY = size.height - h, endY = size.height,
-                        ),
-                        topLeft = Offset(x, size.height - h),
-                        size = Size(barW, h),
-                        cornerRadius = radius,
-                    )
+        // Geometry and the two gradient brushes are built once per size and colour (drawWithCache);
+        // while the bars spring, each frame only reads their heights: no allocation per bar per frame.
+        Spacer(
+            modifier.fillMaxWidth().height(height).drawWithCache {
+                val n = heights.size.coerceAtLeast(1)
+                val slot = size.width / n
+                val barW = (slot * 0.62f).coerceAtLeast(2f)
+                val radius = CornerRadius(barW / 2, barW / 2)
+                val trackSize = Size(barW, size.height)
+                val fill = Brush.verticalGradient(listOf(barColor, barColor.copy(alpha = 0.55f)), startY = 0f, endY = size.height)
+                val fillHighlight = Brush.verticalGradient(listOf(gold, barColor.copy(alpha = 0.55f)), startY = 0f, endY = size.height)
+                val xs = FloatArray(n) { i -> i * slot + (slot - barW) / 2 }
+                onDrawBehind {
+                    heights.forEachIndexed { i, state ->
+                        val x = xs[i]
+                        drawRoundRect(color = track, topLeft = Offset(x, 0f), size = trackSize, cornerRadius = radius)
+                        val h = state.value.coerceIn(0f, 1f) * size.height
+                        if (h > 0.5f) {
+                            drawRoundRect(
+                                brush = if (i == highlight) fillHighlight else fill,
+                                topLeft = Offset(x, size.height - h),
+                                size = Size(barW, h),
+                                cornerRadius = radius,
+                            )
+                        }
+                    }
                 }
-            }
-        }
+            },
+        )
     }
 }
 

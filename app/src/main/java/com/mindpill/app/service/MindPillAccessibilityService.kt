@@ -104,7 +104,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         class SurfaceLeft(val platform: Platform, val at: Long) : CounterOp
         class AppExit(val platform: Platform) : CounterOp
         /** A position-less swipe finished (its burst of scroll events went quiet). */
-        class IndexlessSwipe(val platform: Platform, val at: Long) : CounterOp
+        class IndexlessSwipe(val platform: Platform, val at: Long, val forward: Boolean?) : CounterOp
     }
 
     /** A new reel whose player wasn't attached yet when it settled: looked at again shortly. */
@@ -311,7 +311,7 @@ class MindPillAccessibilityService : AccessibilityService() {
                     // quick burst of events. Wait until it goes quiet, then identify the Short on
                     // screen and count it once (see onIndexlessSwipe).
                     source?.recycleCompat()
-                    scheduleIndexlessSettle(platform)
+                    scheduleIndexlessSettle(platform, scrollDeltaY(event))
                     return
                 }
                 val settled = from >= 0 && (to < 0 || to == from) || (from < 0 && to >= 0)
@@ -334,11 +334,23 @@ class MindPillAccessibilityService : AccessibilityService() {
     private var indexlessPlatform: Platform? = null
     /** When the current burst of position-less scroll events began (uptime ms; 0 = no burst). */
     private var indexlessBurstStart = 0L
+    /** Net vertical scroll of the current burst: > 0 forward (next Short), < 0 back up, 0 unknown. */
+    private var indexlessDeltaY = 0
     private val indexlessSettle = Runnable {
         val p = indexlessPlatform ?: return@Runnable
+        val forward = when {
+            indexlessDeltaY > 0 -> true
+            indexlessDeltaY < 0 -> false
+            else -> null // the app didn't report a direction
+        }
         indexlessBurstStart = 0L
-        counterOps.trySend(CounterOp.IndexlessSwipe(p, System.currentTimeMillis()))
+        indexlessDeltaY = 0
+        counterOps.trySend(CounterOp.IndexlessSwipe(p, System.currentTimeMillis(), forward))
     }
+
+    /** How far the event scrolled vertically (Android 9+; 0 when the app doesn't say). */
+    private fun scrollDeltaY(event: AccessibilityEvent): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaY else 0
 
     /**
      * Restarts the quiet timer on every event of a position-less swipe, so it fires once the burst
@@ -346,9 +358,13 @@ class MindPillAccessibilityService : AccessibilityService() {
      * sending scroll events (autoplay, an animated overlay) would otherwise postpone the settle
      * forever and the count would freeze.
      */
-    private fun scheduleIndexlessSettle(platform: Platform) {
+    private fun scheduleIndexlessSettle(platform: Platform, deltaY: Int) {
         val now = SystemClock.uptimeMillis()
-        if (indexlessBurstStart == 0L || indexlessPlatform != platform) indexlessBurstStart = now
+        if (indexlessBurstStart == 0L || indexlessPlatform != platform) {
+            indexlessBurstStart = now
+            indexlessDeltaY = 0
+        }
+        indexlessDeltaY += deltaY
         indexlessPlatform = platform
         handler.removeCallbacks(indexlessSettle)
         val untilCap = indexlessBurstStart + INDEXLESS_MAX_WAIT_MS - now
@@ -361,10 +377,13 @@ class MindPillAccessibilityService : AccessibilityService() {
      * [MAX_PLAYER_NODES] nodes and [NODES_PER_FRAME] fetches per frame. Text only, not content
      * descriptions (those carry live like/comment counts).
      */
-    private suspend fun playerTexts(platform: Platform, budget: FrameBudget): Pair<List<String>, List<String>> {
-        val root = appRoot(platform.packageName) ?: return emptyList<String>() to emptyList()
+    private class PlayerRead(val texts: List<String>, val all: List<String>, val hasVideo: Boolean)
+
+    private suspend fun playerTexts(platform: Platform, budget: FrameBudget): PlayerRead {
+        val root = appRoot(platform.packageName) ?: return PlayerRead(emptyList(), emptyList(), hasVideo = false)
         val texts = ArrayList<String>(16)
         val all = ArrayList<String>(24)
+        var hasVideo = false
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
@@ -374,6 +393,9 @@ class MindPillAccessibilityService : AccessibilityService() {
                 visited++
                 try {
                     if (!node.isVisibleToUser) continue
+                    // A real video surface on screen (TextureView / SurfaceView), not just a view
+                    // whose id mentions media: photo posts have the latter too.
+                    if (!hasVideo && ReelCardClassifier.isVideoClass(node.className?.toString())) hasVideo = true
                     node.text?.toString()?.let { texts.add(it); all.add(it) }
                     node.contentDescription?.toString()?.let(all::add)
                     budget.await()
@@ -389,7 +411,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         } finally {
             while (queue.isNotEmpty()) queue.poll()?.recycleCompat()
         }
-        return texts to all
+        return PlayerRead(texts, all, hasVideo)
     }
 
     /** Applies [counterOps] in order; a settled card is read off the main thread first. */
@@ -412,21 +434,35 @@ class MindPillAccessibilityService : AccessibilityService() {
             is CounterOp.AppExit -> swipeCounter.onAppExit(op.platform).also { CountingLog.add("${op.platform.name} memory reset (left the app)") }
             is CounterOp.IndexlessSwipe -> {
                 if (TimerEngine.studyEndsAt() != null) return
-                val (texts, all) = withContext(nodeDispatcher) {
+                val platform = op.platform
+                suspend fun read(): PlayerRead = withContext(nodeDispatcher) {
                     try {
-                        playerTexts(op.platform, cardBudget)
+                        playerTexts(platform, cardBudget)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        emptyList<String>() to emptyList()
+                        PlayerRead(emptyList(), emptyList(), hasVideo = false)
                     }
                 }
-                val fingerprint = ReelFingerprint.ofPlayer(texts)
-                val ad = ReelCardClassifier.isAd(all)
-                val counted = swipeCounter.onIndexlessSwipe(op.platform, op.at, fingerprint, countable = !ad)
-                CountingLog.add("${op.platform.name} swipe (no positions) new=$counted text=${if (fingerprint != null) "yes" else "no"} ad=$ad")
+                var player = read()
+                val fingerprint = ReelFingerprint.ofPlayer(player.texts)
+                val ad = ReelCardClassifier.isAd(player.all)
+                // Only a Short with a real video counts (YouTube also mixes image posts into the
+                // Shorts feed). A player attaching a moment late gets one more look.
+                var verdict = videoGate.firstLook(platform, player.hasVideo)
+                if (verdict == VideoGate.Verdict.RECHECK && op.forward != false) {
+                    delay(RECHECK_FIRST_MS)
+                    player = read()
+                    verdict = videoGate.recheck(platform, player.hasVideo, last = true)
+                }
+                val video = verdict == VideoGate.Verdict.VIDEO
+                val counted = swipeCounter.onIndexlessSwipe(platform, op.at, fingerprint, countable = !ad && video, forward = op.forward)
+                CountingLog.add(
+                    "${platform.name} swipe (no positions) dir=${when (op.forward) { true -> "fwd"; false -> "back"; null -> "?" }} " +
+                        "new=$counted text=${if (fingerprint != null) "yes" else "no"} ad=$ad video=$verdict",
+                )
                 saveSwipeMemorySoon()
-                if (counted) onReelCounted(op.platform, op.at)
+                if (counted) onReelCounted(platform, op.at)
             }
             is CounterOp.Scroll -> {
                 val source = op.source
@@ -758,14 +794,26 @@ class MindPillAccessibilityService : AccessibilityService() {
         try {
             for (id in SurfaceIds.playerIds(platform)) {
                 budget.await()
-                if (around.findAccessibilityNodeInfosByViewId(id).anyThenRecycle { it.isVisibleToUser }) return true
+                val players = around.findAccessibilityNodeInfosByViewId(id).orEmpty()
+                var found = false
+                try {
+                    for (player in players) {
+                        // The player container must actually be showing video: a visible video
+                        // surface (TextureView / SurfaceView) in it, not just the container (it
+                        // stays on screen behind image posts too).
+                        if (!found && player.isVisibleToUser && containsVideo(player, budget)) found = true
+                    }
+                } finally {
+                    players.forEach { it.recycleCompat() }
+                }
+                if (found) return true
             }
             budget.await()
             for (i in 0 until parent.childCount.coerceAtMost(MAX_SIBLINGS)) {
                 budget.await()
                 val sibling = parent.getChild(i) ?: continue
                 try {
-                    if (sibling.isVisibleToUser && ReelCardClassifier.isVideoSurface(sibling.className?.toString(), sibling.viewIdResourceName)) return true
+                    if (sibling.isVisibleToUser && ReelCardClassifier.isVideoClass(sibling.className?.toString())) return true
                 } finally {
                     sibling.recycleCompat()
                 }
@@ -774,6 +822,39 @@ class MindPillAccessibilityService : AccessibilityService() {
         } finally {
             if (around !== parent) around.recycleCompat()
             parent.recycleCompat()
+        }
+    }
+
+    /** Whether [node] is, or holds within a few levels, a visible video surface. A dozen fetches at most. */
+    private suspend fun containsVideo(node: AccessibilityNodeInfo, budget: FrameBudget): Boolean {
+        if (ReelCardClassifier.isVideoClass(node.className?.toString())) return true
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        try {
+            budget.await()
+            for (i in 0 until node.childCount) {
+                budget.await()
+                node.getChild(i)?.let { queue.add(it to 1) }
+            }
+            var visited = 0
+            while (queue.isNotEmpty() && visited < MAX_VIDEO_PROBE_NODES) {
+                val (n, depth) = queue.removeFirst()
+                visited++
+                try {
+                    if (n.isVisibleToUser && ReelCardClassifier.isVideoClass(n.className?.toString())) return true
+                    if (depth < 3) {
+                        budget.await()
+                        for (i in 0 until n.childCount) {
+                            budget.await()
+                            n.getChild(i)?.let { queue.add(it to depth + 1) }
+                        }
+                    }
+                } finally {
+                    n.recycleCompat()
+                }
+            }
+            return false
+        } finally {
+            while (queue.isNotEmpty()) queue.removeFirst().first.recycleCompat()
         }
     }
 
@@ -1113,6 +1194,7 @@ class MindPillAccessibilityService : AccessibilityService() {
         /** Node fetches per display frame while reading a card or scanning for the Shield. */
         const val NODES_PER_FRAME = 35
         const val MAX_SIBLINGS = 8
+        const val MAX_VIDEO_PROBE_NODES = 12
         /** A position-less swipe is over once its scroll events stop for this long. */
         const val INDEXLESS_QUIET_MS = 450L
         /** A position-less swipe settles at most this long after its first event, quiet or not. */

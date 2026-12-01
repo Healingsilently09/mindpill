@@ -408,6 +408,38 @@ class ReelTrackingTest {
         assertFalse(c.onIndexlessSwipe(yt, t + 200, null))
     }
 
+    @Test fun `a back swipe never counts, with or without readable text`() {
+        val c = SwipeCounter()
+        val yt = Platform.YOUTUBE
+        var t = 10_000L
+        val a = ReelFingerprint.ofPlayer(listOf("@one", "first caption long enough"))
+        val b = ReelFingerprint.ofPlayer(listOf("@two", "second caption long enough"))
+        val unseen = ReelFingerprint.ofPlayer(listOf("@zero", "a short from before tracking began"))
+        assertTrue(c.onIndexlessSwipe(yt, t, a, forward = true)); t += 3_000
+        assertTrue(c.onIndexlessSwipe(yt, t, b, forward = true)); t += 3_000
+        assertFalse(c.onIndexlessSwipe(yt, t, a, forward = false)); t += 3_000      // back up to A
+        assertFalse(c.onIndexlessSwipe(yt, t, unseen, forward = false)); t += 3_000 // further back: never seen, still no
+        assertFalse(c.onIndexlessSwipe(yt, t, null, forward = false)); t += 3_000   // unreadable and back: no
+        assertFalse(c.onIndexlessSwipe(yt, t, unseen, forward = true)); t += 3_000  // forward to one seen going back: rewatch
+        assertFalse(c.onIndexlessSwipe(yt, t, a, forward = true)); t += 3_000
+        assertFalse(c.onIndexlessSwipe(yt, t, b, forward = true)); t += 3_000
+        assertTrue(c.onIndexlessSwipe(yt, t, null, forward = true))                 // unreadable, forward: counts by time
+    }
+
+    @Test fun `with positions, a backward step never counts even for text not seen before`() {
+        val c = SwipeCounter()
+        val ig = Platform.INSTAGRAM
+        var t = 10_000L
+        assertFalse(c.onScroll(ig, 5, 5, t, "reel five")); t += 2_000 // already on screen
+        assertTrue(c.onScroll(ig, 6, 6, t, "reel six")); t += 2_000
+        // Back to 5, whose text reads differently now: still a back swipe.
+        assertFalse(c.onScroll(ig, 5, 5, t, "reel five, caption expanded")); t += 2_000
+        assertFalse(c.onScroll(ig, 4, 4, t, "reel four")); t += 2_000
+        assertFalse(c.onScroll(ig, 5, 5, t, "reel five")); t += 2_000
+        assertFalse(c.onScroll(ig, 6, 6, t, "reel six")); t += 2_000
+        assertTrue(c.onScroll(ig, 7, 7, t, "reel seven"))
+    }
+
     @Test fun `a static fingerprint repeating on every swipe never freezes the count`() {
         val c = SwipeCounter()
         val yt = Platform.YOUTUBE
@@ -436,7 +468,11 @@ class ReelTrackingTest {
 
     @Test fun `video surfaces are recognised by class or id`() {
         assertTrue(ReelCardClassifier.isVideoSurface("android.view.TextureView", null))
-        assertTrue(ReelCardClassifier.isVideoSurface("android.widget.FrameLayout", "com.instagram.android:id/clips_media_component"))
+        assertTrue(ReelCardClassifier.isVideoSurface("android.widget.FrameLayout", "com.instagram.android:id/clips_video_container"))
+        // Instagram's media container also holds photo posts: not proof of a video.
+        assertFalse(ReelCardClassifier.isVideoSurface("android.widget.FrameLayout", "com.instagram.android:id/clips_media_component"))
+        assertTrue(ReelCardClassifier.isVideoClass("android.view.SurfaceView"))
+        assertFalse(ReelCardClassifier.isVideoClass("android.widget.FrameLayout"))
         assertTrue(ReelCardClassifier.isVideoSurface(null, "com.google.android.youtube:id/reel_watch_player"))
         assertFalse(ReelCardClassifier.isVideoSurface("android.widget.ImageView", "com.instagram.android:id/carousel_image"))
     }

@@ -35,7 +35,8 @@ object SurfaceIds {
 
     /** The video player views of Reels / Shorts (YouTube's is shared by all Shorts, beside the pager). */
     private val reelPlayers: Map<Platform, List<String>> = mapOf(
-        Platform.INSTAGRAM to listOf("clips_video_container", "clips_media_component"),
+        // Not clips_media_component: Instagram uses it for photo posts too.
+        Platform.INSTAGRAM to listOf("clips_video_container"),
         Platform.YOUTUBE to listOf("reel_watch_player"),
     )
 

@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -142,14 +143,16 @@ fun BottomNavBar(items: List<NavTab>, pager: PagerState, onSelect: (Int) -> Unit
         )
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             items.forEachIndexed { i, item ->
-                NavItem(item, selected = pager.currentPage == i, Modifier.weight(1f)) { onSelect(i) }
+                NavItem(item, pager, i, Modifier.weight(1f)) { onSelect(i) }
             }
         }
     }
 }
 
 @Composable
-private fun NavItem(item: NavTab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun NavItem(item: NavTab, pager: PagerState, index: Int, modifier: Modifier, onClick: () -> Unit) {
+    // Derived per item: a page change recomposes only the two items that flip, not the whole bar.
+    val selected by remember(pager, index) { derivedStateOf { pager.currentPage == index } }
     val p = MindColors
     val t by animateFloatAsState(if (selected) 1f else 0f, MindMotion.quick(0.001f), label = "tab")
     val interaction = remember { MutableInteractionSource() }

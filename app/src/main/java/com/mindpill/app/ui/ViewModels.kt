@@ -42,6 +42,7 @@ import com.mindpill.app.clock.StudyLog
 import com.mindpill.app.domain.clock.TimerBoard
 import com.mindpill.app.domain.clock.StudyEntry
 import com.mindpill.app.domain.clock.HabitTimer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -77,8 +79,13 @@ fun clockFlow(periodMs: Long = 30_000): Flow<LocalDateTime> = flow {
 
 fun dateFlow(): Flow<LocalDate> = clockFlow().map { it.toLocalDate() }.distinctUntilChanged()
 
+/**
+ * Every screen's state is computed off the main thread: the combines (counts, streaks, weekly
+ * charts, block decisions) run on [Dispatchers.Default], and only the finished, de-duplicated
+ * state reaches the UI. Database emissions after each counted reel no longer cost frames.
+ */
 private fun <T> Flow<T>.stateIn(vm: ViewModel, initial: T): StateFlow<T> =
-    stateIn(vm.viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
+    flowOn(Dispatchers.Default).stateIn(vm.viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
 fun AppSettings.firstDay(today: LocalDate): LocalDate =
     if (firstUseEpochDay >= 0) LocalDate.ofEpochDay(firstUseEpochDay).coerceAtMost(today) else today

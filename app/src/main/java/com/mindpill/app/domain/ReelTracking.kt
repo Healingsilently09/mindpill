@@ -108,12 +108,23 @@ class SwipeCounter(
         if (fp != null) {
             val rewatch = fp in m.seen
             m.seen[fp] = Unit
-            return if (rewatch) {
-                if (step > 0) m.behind = (m.behind - step).coerceAtLeast(0) else m.behind += -step
-                false
-            } else {
-                m.behind = 0 // new content: we're at the front, wherever the index says
-                countable && debounced(m, now, minIntervalMs)
+            return when {
+                rewatch -> {
+                    if (step > 0) m.behind = (m.behind - step).coerceAtLeast(0) else m.behind += -step
+                    false
+                }
+                // One step back is a back swipe: it never counts, even when the card's text wasn't
+                // seen before (it may not have been readable the first time). A jump of several
+                // positions back with text never seen is the list being re-indexed or refreshed
+                // (a new reel at a reused position), which still counts.
+                step == -1 -> {
+                    m.behind += 1
+                    false
+                }
+                else -> {
+                    m.behind = 0 // new content: we're at the front, wherever the index says
+                    countable && debounced(m, now, minIntervalMs)
+                }
             }
         }
         return stepCount(m, step, now, countable)
@@ -126,12 +137,26 @@ class SwipeCounter(
      * its channel and caption): a new one counts, one seen before (swiping back up) doesn't. An
      * identity that repeats on consecutive swipes is static text, not the Short's own: it is
      * marked ambiguous and never used again. Without a usable fingerprint it falls back to at
-     * most one count per [fallbackIntervalMs], so the count can never freeze.
+     * most one count per [fallbackIntervalMs], so the count can never freeze. [forward] is the
+     * swipe's direction when the app reported it (false = back up): a back swipe never counts.
      */
-    fun onIndexlessSwipe(platform: Platform, now: Long, fingerprint: String?, countable: Boolean = true): Boolean {
+    fun onIndexlessSwipe(
+        platform: Platform,
+        now: Long,
+        fingerprint: String?,
+        countable: Boolean = true,
+        forward: Boolean? = null,
+    ): Boolean {
         val m = memoryFor(platform, now)
         dirty = true
         val fp = fingerprint?.let(::key)?.takeUnless { it in m.ambiguous }
+        if (forward == false) {
+            // A swipe back up (the scroll went the other way): never a new Short. Remember what's
+            // on screen so swiping forward again to it is a rewatch too.
+            m.lastFingerprint = fp
+            fp?.let { m.seen[it] = Unit }
+            return false
+        }
         if (fp == null) {
             // Nothing usable to identify this Short: whatever was last on screen is gone.
             m.lastFingerprint = null
@@ -304,12 +329,19 @@ object ReelCardClassifier {
     }
 
     private val videoClasses = listOf("TextureView", "SurfaceView", "VideoView", "PlayerView", "ExoPlayer")
-    private val videoIds = listOf("video", "player", "clips_media", "reel_watch")
+    // "clips_media" is gone: Instagram uses that media container for photo posts too, which made
+    // photo posts in the Reels feed count as videos.
+    private val videoIds = listOf("video", "player", "reel_watch")
 
-    /** A node that renders video (the player surface of a reel or short). */
-    fun isVideoSurface(className: String?, viewId: String?): Boolean {
+    /** A view that actually renders video frames (TextureView, SurfaceView, a player view). */
+    fun isVideoClass(className: String?): Boolean {
         val cls = className.orEmpty()
-        if (videoClasses.any { cls.contains(it) }) return true
+        return videoClasses.any { cls.contains(it) }
+    }
+
+    /** A node that renders video (the player surface of a reel or short), by class or by id. */
+    fun isVideoSurface(className: String?, viewId: String?): Boolean {
+        if (isVideoClass(className)) return true
         val id = viewId?.substringAfter(":id/")?.lowercase() ?: return false
         return videoIds.any { id.contains(it) }
     }

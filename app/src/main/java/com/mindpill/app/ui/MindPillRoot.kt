@@ -1,5 +1,6 @@
 package com.mindpill.app.ui
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
@@ -430,8 +431,11 @@ private fun MainTabs(
                 key = { Tab.entries[it].name },
             ) { page ->
                 val tab = Tab.entries[page]
+                // Derived per page: only the page that becomes (or stops being) the settled one
+                // recomposes, not every page on every settle.
+                val settledHere by remember(page) { derivedStateOf { pager.settledPage == page } }
                 CompositionLocalProvider(
-                    LocalPageVisible provides (visible && page == pager.settledPage),
+                    LocalPageVisible provides (visible && settledHere),
                     LocalScreenHaze provides tabHaze.getValue(tab),
                 ) {
                     when (tab) {
@@ -449,7 +453,9 @@ private fun MainTabs(
         }
     }
     // Back from another tab returns to Today first (only while no page covers the tabs).
-    BackHandler(enabled = visible && pager.currentPage != Tab.TODAY.ordinal) { select(Tab.TODAY.ordinal) }
+    // Derived: MainTabs (and the pager in it) no longer recomposes on every page change mid-swipe.
+    val awayFromToday by remember { derivedStateOf { pager.currentPage != Tab.TODAY.ordinal } }
+    BackHandler(enabled = visible && awayFromToday) { select(Tab.TODAY.ordinal) }
 }
 
 /**
@@ -458,7 +464,8 @@ private fun MainTabs(
  */
 @Composable
 private fun TabBar(pager: PagerState, tabHaze: Map<Tab, HazeState>, select: (Int) -> Unit, modifier: Modifier) {
-    CompositionLocalProvider(LocalScreenHaze provides tabHaze.getValue(Tab.entries[pager.currentPage])) {
+    val haze by remember(tabHaze) { derivedStateOf { tabHaze.getValue(Tab.entries[pager.currentPage]) } }
+    CompositionLocalProvider(LocalScreenHaze provides haze) {
         BottomNavBar(Tab.items, pager, select, modifier)
     }
 }
