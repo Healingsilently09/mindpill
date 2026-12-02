@@ -289,7 +289,7 @@ fun SettingsScreen(onBack: () -> Unit, onRunWizard: () -> Unit, onAccount: () ->
                         Text("Settings & Lock PIN", style = MaterialTheme.typography.titleMedium)
                         Text(
                             if (s.lockPinHash != null) "On · needed to turn off blocks, Strict Lock, the 18+ Shield or Uninstall Protection"
-                            else "Optional 4-digit PIN for turning off blocks, Strict Lock, the 18+ Shield or Uninstall Protection",
+                            else "Optional PIN (4-16 digits) or password (4-16 letters or digits) for turning off blocks, Strict Lock, the 18+ Shield or Uninstall Protection",
                             style = MaterialTheme.typography.bodySmall,
                             color = MindColors.TextSecondary,
                         )

@@ -1,5 +1,17 @@
 package com.mindpill.app.ui.components
 
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -63,10 +75,16 @@ private val DialogShape = RoundedCornerShape(28.dp)
 /** Wrong-PIN attempts survive the dialog closing, so cancelling doesn't reset the lockout. */
 private val sharedAttempts = PinAttempts()
 
-/** Asks for the Settings & Lock PIN; [onVerified] runs only for the right PIN. */
+/**
+ * Asks for the Settings & Lock secret; [onVerified] runs only for the right one. A PIN gets the
+ * keypad (finish with ✓; an old 4-digit PIN also finishes by itself), a password gets the keyboard.
+ */
 @Composable
 fun PinVerifyDialog(title: String, pinHash: String, onVerified: () -> Unit, onCancel: () -> Unit) {
+    val kind = remember(pinHash) { PinHasher.kindOfHash(pinHash) }
+    val legacyFour = remember(pinHash) { PinHasher.isLegacyFourDigit(pinHash) }
     var entered by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -83,19 +101,25 @@ fun PinVerifyDialog(title: String, pinHash: String, onVerified: () -> Unit, onCa
         now = System.currentTimeMillis()
     }
 
+    // An old fixed 4-digit PIN needs no ✓: check as soon as 4 digits are in.
     LaunchedEffect(entered) {
-        if (entered.length < PinHasher.PIN_LENGTH) return@LaunchedEffect
+        if (legacyFour && kind == PinHasher.Kind.PIN && entered.length == 4) submitted = entered
+    }
+
+    LaunchedEffect(submitted) {
+        val attempt = submitted ?: return@LaunchedEffect
         checking = true
         // PBKDF2 is deliberately slow: keep it off the main thread so the UI stays fluid.
-        val ok = withContext(Dispatchers.Default) { PinHasher.verify(entered, pinHash) }
+        val ok = withContext(Dispatchers.Default) { PinHasher.verify(attempt, pinHash) }
         checking = false
+        submitted = null
         if (ok) {
             sharedAttempts.registerSuccess()
             onVerified()
         } else {
             sharedAttempts.registerFailure(System.currentTimeMillis())
             now = System.currentTimeMillis()
-            error = "That PIN isn't right"
+            error = if (kind == PinHasher.Kind.PIN) "That PIN isn't right" else "That password isn't right"
             entered = ""
             scope.launch { shake.snapTo(0f); shake.animateTo(0f, spring(dampingRatio = 0.18f, stiffness = Spring.StiffnessMedium), initialVelocity = 2400f) }
         }
@@ -105,22 +129,29 @@ fun PinVerifyDialog(title: String, pinHash: String, onVerified: () -> Unit, onCa
         sharedAttempts.isLocked(now) -> "Too many tries. Breathe, then try again in ${(sharedAttempts.remainingLockMs(now) + 999) / 1000}s"
         checking -> "Checking…"
         error != null -> error!!
-        else -> "Enter your 4-digit PIN"
+        kind == PinHasher.Kind.PASSWORD -> "Enter your password"
+        else -> "Enter your PIN"
     }
     PinDialogFrame(title = title, subtitle = subtitle, subtitleIsError = error != null || locked, onCancel = onCancel) {
-        PinDots(entered.length, Modifier.graphicsLayer { translationX = shake.value })
-        Spacer(Modifier.height(20.dp))
-        PinKeypad(
+        SecretInput(
+            kind = kind,
+            value = entered,
+            onValue = { error = null; entered = it },
             enabled = !checking && !sharedAttempts.isLocked(now),
-            onDigit = { if (entered.length < PinHasher.PIN_LENGTH) { error = null; entered += it } },
-            onBackspace = { entered = entered.dropLast(1) },
+            submitLabel = "Unlock",
+            onSubmit = { if (entered.length >= PinHasher.MIN_LENGTH) submitted = entered },
+            shake = { shake.value },
         )
     }
 }
 
-/** Two-step PIN creation (enter, then confirm). [onSet] receives the salted hash, never the PIN. */
+/**
+ * Two-step creation (enter, then confirm) of a 4-16 digit PIN or a 4-16 character password
+ * (letters and digits). [onSet] receives the salted hash, never the secret.
+ */
 @Composable
 fun PinSetupDialog(onSet: (String) -> Unit, onCancel: () -> Unit) {
+    var kind by remember { mutableStateOf(PinHasher.Kind.PIN) }
     var first by remember { mutableStateOf<String?>(null) }
     var entered by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
@@ -128,40 +159,107 @@ fun PinSetupDialog(onSet: (String) -> Unit, onCancel: () -> Unit) {
     val shake = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(entered) {
-        if (entered.length < PinHasher.PIN_LENGTH) return@LaunchedEffect
-        val pin = entered
+    fun submit() {
+        val secret = entered
+        val valid = if (kind == PinHasher.Kind.PIN) PinHasher.isValidNumericPin(secret) else PinHasher.isValidPin(secret)
+        if (!valid) {
+            error = if (kind == PinHasher.Kind.PIN) "Use ${PinHasher.MIN_LENGTH}-${PinHasher.MAX_LENGTH} digits" else "Use ${PinHasher.MIN_LENGTH}-${PinHasher.MAX_LENGTH} letters or digits"
+            return
+        }
         val chosen = first
-        if (chosen == null) {
-            first = pin
-            entered = ""
-            error = null
-        } else if (chosen == pin) {
-            saving = true
-            val hash = withContext(Dispatchers.Default) { PinHasher.hash(pin) }
-            onSet(hash)
-        } else {
-            first = null
-            entered = ""
-            error = "Those didn't match. Start again"
-            scope.launch { shake.snapTo(0f); shake.animateTo(0f, spring(dampingRatio = 0.18f, stiffness = Spring.StiffnessMedium), initialVelocity = 2400f) }
+        when {
+            chosen == null -> {
+                first = secret
+                entered = ""
+                error = null
+            }
+            chosen == secret -> {
+                saving = true
+                scope.launch {
+                    val hash = withContext(Dispatchers.Default) { PinHasher.hash(secret) }
+                    onSet(hash)
+                }
+            }
+            else -> {
+                first = null
+                entered = ""
+                error = "Those didn't match. Start again"
+                scope.launch { shake.snapTo(0f); shake.animateTo(0f, spring(dampingRatio = 0.18f, stiffness = Spring.StiffnessMedium), initialVelocity = 2400f) }
+            }
         }
     }
 
+    val noun = if (kind == PinHasher.Kind.PIN) "PIN" else "password"
     val subtitle = when {
         saving -> "Saving…"
         error != null -> error!!
-        first == null -> "Choose a 4-digit PIN"
-        else -> "Enter it once more to confirm"
+        first == null && kind == PinHasher.Kind.PIN -> "Choose a PIN of ${PinHasher.MIN_LENGTH}-${PinHasher.MAX_LENGTH} digits"
+        first == null -> "Choose a password of ${PinHasher.MIN_LENGTH}-${PinHasher.MAX_LENGTH} letters or digits"
+        else -> "Enter the $noun once more to confirm"
     }
     PinDialogFrame(title = "Settings & Lock PIN", subtitle = subtitle, subtitleIsError = error != null, onCancel = onCancel) {
-        PinDots(entered.length, Modifier.graphicsLayer { translationX = shake.value })
+        SecretInput(
+            kind = kind,
+            value = entered,
+            onValue = { error = null; entered = it },
+            enabled = !saving,
+            submitLabel = if (first == null) "Next" else "Save",
+            onSubmit = ::submit,
+            shake = { shake.value },
+        )
+        if (first == null && !saving) {
+            TextButton(onClick = {
+                kind = if (kind == PinHasher.Kind.PIN) PinHasher.Kind.PASSWORD else PinHasher.Kind.PIN
+                entered = ""
+                error = null
+            }) { Text(if (kind == PinHasher.Kind.PIN) "Use a password instead" else "Use a numeric PIN instead") }
+        }
+    }
+}
+
+/** The keypad for a PIN (dots, digits, ✓ to finish) or a masked text field for a password. */
+@Composable
+private fun SecretInput(
+    kind: PinHasher.Kind,
+    value: String,
+    onValue: (String) -> Unit,
+    enabled: Boolean,
+    submitLabel: String,
+    onSubmit: () -> Unit,
+    shake: () -> Float,
+) {
+    if (kind == PinHasher.Kind.PIN) {
+        PinDots(value.length, Modifier.graphicsLayer { translationX = shake() })
         Spacer(Modifier.height(20.dp))
         PinKeypad(
-            enabled = !saving,
-            onDigit = { if (entered.length < PinHasher.PIN_LENGTH) entered += it },
-            onBackspace = { entered = entered.dropLast(1) },
+            enabled = enabled,
+            canSubmit = value.length >= PinHasher.MIN_LENGTH,
+            onDigit = { if (value.length < PinHasher.MAX_LENGTH) onValue(value + it) },
+            onBackspace = { onValue(value.dropLast(1)) },
+            onSubmit = onSubmit,
         )
+    } else {
+        var visible by remember { mutableStateOf(false) }
+        OutlinedTextField(
+            value = value,
+            onValueChange = { typed -> onValue(typed.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }.take(PinHasher.MAX_LENGTH)) },
+            enabled = enabled,
+            singleLine = true,
+            label = { Text("Password") },
+            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onDone = { if (value.length >= PinHasher.MIN_LENGTH) onSubmit() }),
+            trailingIcon = {
+                IconButton(onClick = { visible = !visible }) {
+                    Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (visible) "Hide" else "Show")
+                }
+            },
+            modifier = Modifier.fillMaxWidth().graphicsLayer { translationX = shake() },
+        )
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onSubmit, enabled = enabled && value.length >= PinHasher.MIN_LENGTH, modifier = Modifier.fillMaxWidth()) {
+            Text(submitLabel)
+        }
     }
 }
 
@@ -197,13 +295,15 @@ private fun PinDialogFrame(
 
 @Composable
 private fun PinDots(filled: Int, modifier: Modifier = Modifier) {
-    Row(modifier.semantics { contentDescription = "$filled of ${PinHasher.PIN_LENGTH} digits entered" }, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        repeat(PinHasher.PIN_LENGTH) { i ->
+    // At least 4 places; more appear as a longer PIN is typed (up to 16).
+    val slots = filled.coerceAtLeast(PinHasher.MIN_LENGTH)
+    Row(modifier.semantics { contentDescription = "$filled digits entered" }, horizontalArrangement = Arrangement.spacedBy(if (slots > 8) 6.dp else 14.dp)) {
+        repeat(slots) { i ->
             val on = i < filled
             val fill by animateColorAsState(if (on) MindColors.Amber else Color.Transparent, MindMotion.quick(), label = "dot")
             Box(
                 Modifier
-                    .size(16.dp)
+                    .size(if (slots > 8) 10.dp else 16.dp)
                     .clip(CircleShape)
                     .background(fill)
                     .border(1.5.dp, if (on) MindColors.Amber else MindColors.OutlineStrong, CircleShape),
@@ -213,14 +313,16 @@ private fun PinDots(filled: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PinKeypad(enabled: Boolean, onDigit: (String) -> Unit, onBackspace: () -> Unit) {
-    val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("", "0", "<"))
+private fun PinKeypad(enabled: Boolean, canSubmit: Boolean, onDigit: (String) -> Unit, onBackspace: () -> Unit, onSubmit: () -> Unit) {
+    val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("ok", "0", "<"))
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 row.forEach { key ->
                     when (key) {
-                        "" -> Spacer(Modifier.width(64.dp))
+                        "ok" -> PinKey(enabled && canSubmit, "Done", onClick = onSubmit) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = MindColors.Accent)
+                        }
                         "<" -> PinKey(enabled, "Delete", onClick = onBackspace) {
                             Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = null, tint = MindColors.TextSecondary)
                         }

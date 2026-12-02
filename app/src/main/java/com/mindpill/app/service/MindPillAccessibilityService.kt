@@ -173,9 +173,28 @@ class MindPillAccessibilityService : AccessibilityService() {
         lastSurfaceCheckAt = SystemClock.uptimeMillis()
         val shorts = isReelSurfaceVisible(p)
         setSurface(if (shorts) p else null)
-        // A YouTube screen is either Shorts (quick browse) or a regular video (deep dive), never both.
-        setLongVideo(p == Platform.YOUTUBE && !shorts && isLongVideoVisible())
+        // A YouTube screen is either Shorts (quick browse) or a regular video (deep dive), never
+        // both. The regular-video check can walk part of the window, so it runs off the main thread.
+        if (p != Platform.YOUTUBE || shorts) {
+            setLongVideo(false)
+        } else {
+            longVideoJob?.cancel()
+            longVideoJob = scope.launch {
+                val how = withContext(nodeDispatcher) {
+                    try {
+                        longVideoOnScreen()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+                if ((how != null) != longVideo) CountingLog.add(if (how != null) "YOUTUBE long video on ($how)" else "YOUTUBE long video off")
+                setLongVideo(how != null)
+            }
+        }
     }
+    private var longVideoJob: Job? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -419,10 +438,15 @@ class MindPillAccessibilityService : AccessibilityService() {
      * can't tell. A handful of fetches, off the main thread.
      */
     private suspend fun pagesMoving(platform: Platform): Int {
+        // Where each visible page is (by node identity) at each look. Two looks of the same page
+        // tell which way it is actually moving: up = the next Short is coming (forward), down =
+        // going back. Only if no page visibly moved does it fall back to the page layout.
+        var previous: Map<Int, Int>? = null
+        var layoutGuess = 0
         repeat(DIRECTION_SAMPLES) { attempt ->
             if (attempt > 0) delay(DIRECTION_SAMPLE_GAP_MS)
-            val window = appRoot(platform.packageName) ?: return 0
-            val pages = ArrayList<Rect>(4)
+            val window = appRoot(platform.packageName) ?: return layoutGuess
+            val pages = HashMap<Int, Rect>(4)
             try {
                 for (id in SurfaceIds.pageIds(platform)) {
                     val nodes = window.findAccessibilityNodeInfosByViewId(id).orEmpty()
@@ -430,24 +454,29 @@ class MindPillAccessibilityService : AccessibilityService() {
                         if (node.isVisibleToUser) {
                             val r = Rect()
                             node.getBoundsInScreen(r)
-                            if (r.width() > 0 && r.height() > 0) pages += r
+                            if (r.width() > 0 && r.height() > 0) pages[node.hashCode()] = r
                         }
                         node.recycleCompat()
                     }
-                    if (pages.size >= 2) break
-                    pages.clear()
+                    if (pages.isNotEmpty()) break
                 }
             } finally {
                 window.recycleCompat()
             }
-            if (pages.size >= 2) {
-                pages.sortByDescending { it.width().toLong() * it.height() }
-                val leaving = pages[0]
-                val other = pages[1]
-                return if (other.centerY() > leaving.centerY()) 1 else -1
+            val tops = pages.mapValues { it.value.top }
+            previous?.let { before ->
+                // Sum of how far each page seen both times moved (screen pixels, down = positive).
+                val moved = tops.entries.sumOf { (k, top) -> before[k]?.let { top - it } ?: 0 }
+                if (moved <= -MIN_PAGE_MOTION_PX) return 1
+                if (moved >= MIN_PAGE_MOTION_PX) return -1
+            }
+            previous = tops
+            if (pages.size >= 2 && layoutGuess == 0) {
+                val sorted = pages.values.sortedByDescending { it.width().toLong() * it.height() }
+                layoutGuess = if (sorted[1].centerY() > sorted[0].centerY()) 1 else -1
             }
         }
-        return 0
+        return layoutGuess
     }
 
     /**
@@ -1009,20 +1038,58 @@ class MindPillAccessibilityService : AccessibilityService() {
     // ---- YouTube long-form videos ----------------------------------------------------------
 
     /** True when YouTube's regular player is on screen and expanded (watch page or fullscreen). */
-    private fun isLongVideoVisible(): Boolean {
-        val root = appRoot(Platform.YOUTUBE.packageName) ?: return false
-        return try {
-            if (root.packageName?.toString() != Platform.YOUTUBE.packageName) return false
-            val screenWidth = resources.displayMetrics.widthPixels
-            val bounds = Rect()
-            SurfaceIds.longVideoPlayerIds().any { id ->
-                root.findAccessibilityNodeInfosByViewId(id).anyThenRecycle { node ->
+    /**
+     * Whether YouTube shows a regular video right now, and how it was recognised (null = no):
+     *  1. a known player view (watch_player, player_view, ...) that is visible and wide; else
+     *  2. a visible video surface (TextureView/SurfaceView) at least as wide as the player check
+     *     wants and not inside a scrolling feed. Home and search feeds autoplay muted previews
+     *     inside their list; the watch page's player sits above its list, so it passes. Newer
+     *     YouTube versions renamed the player views, which made the known ids miss and watch time
+     *     stop counting; the surface check doesn't depend on ids.
+     */
+    private fun longVideoOnScreen(): String? {
+        val root = appRoot(Platform.YOUTUBE.packageName) ?: return null
+        val dm = resources.displayMetrics
+        val bounds = Rect()
+        try {
+            if (root.packageName?.toString() != Platform.YOUTUBE.packageName) return null
+            for (id in SurfaceIds.longVideoPlayerIds()) {
+                val hit = root.findAccessibilityNodeInfosByViewId(id).anyThenRecycle { node ->
                     node.isVisibleToUser && run {
                         node.getBoundsInScreen(bounds)
-                        LongVideoDetector.isExpandedPlayer(bounds.width(), screenWidth)
+                        LongVideoDetector.isExpandedPlayer(bounds.width(), dm.widthPixels) && bounds.height() > 0
                     }
                 }
+                if (hit) return id.substringAfter(":id/")
             }
+            // 2. Any wide, visible video surface that isn't a feed preview.
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            for (i in 0 until root.childCount) root.getChild(i)?.let(queue::add)
+            var visited = 0
+            try {
+                while (queue.isNotEmpty() && visited < MAX_LONG_VIDEO_PROBE) {
+                    val node = queue.removeFirst()
+                    visited++
+                    try {
+                        if (!node.isVisibleToUser) continue
+                        val cls = node.className?.toString()
+                        // Don't descend into lists: everything in them is feed content.
+                        if (cls != null && (cls.contains("RecyclerView") || cls.contains("ListView"))) continue
+                        if (ReelCardClassifier.isVideoClass(cls)) {
+                            node.getBoundsInScreen(bounds)
+                            if (LongVideoDetector.isExpandedPlayer(bounds.width(), dm.widthPixels) && bounds.height() >= dm.heightPixels * 0.2f) {
+                                return "video surface"
+                            }
+                        }
+                        for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+                    } finally {
+                        node.recycleCompat()
+                    }
+                }
+            } finally {
+                while (queue.isNotEmpty()) queue.removeFirst().recycleCompat()
+            }
+            return null
         } finally {
             root.recycleCompat()
         }
@@ -1159,7 +1226,10 @@ class MindPillAccessibilityService : AccessibilityService() {
             if (isReelSurfaceVisible(p)) enforceBlocks(p) else setSurface(null)
         }
         if (longVideo) {
-            if (isLongVideoVisible()) enforceLongVideoLimit() else setLongVideo(false)
+            scope.launch {
+                val still = withContext(nodeDispatcher) { runCatching { longVideoOnScreen() != null }.getOrDefault(false) }
+                if (still) enforceLongVideoLimit() else setLongVideo(false)
+            }
         }
     }
 
@@ -1327,6 +1397,9 @@ class MindPillAccessibilityService : AccessibilityService() {
         /** Looks at the moving pages this many times, this far apart, to tell a swipe's direction. */
         const val DIRECTION_SAMPLES = 4
         const val DIRECTION_SAMPLE_GAP_MS = 40L
+        /** Pages must move at least this far between two looks to count as moving. */
+        const val MIN_PAGE_MOTION_PX = 6
+        const val MAX_LONG_VIDEO_PROBE = 90
         const val MAX_PLAYER_NODES = 160
         const val RECHECK_FIRST_MS = 300L
         const val RECHECK_LAST_MS = 700L

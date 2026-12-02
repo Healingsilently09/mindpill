@@ -76,7 +76,7 @@ data class AppSettings(
     /** Deep-dive limit: daily minutes of long-form video (regular YouTube), separate from the Reels/Shorts count. */
     val longVideoLimitEnabled: Boolean = false,
     val longVideoLimitMinutes: Int = 60,
-    /** Salted PBKDF2 hash of the optional 4-digit Settings & Lock PIN (see PinHasher); null = no PIN. */
+    /** Salted PBKDF2 hash of the optional Settings & Lock PIN or password (see PinHasher); null = none. */
     val lockPinHash: String? = null,
     val firstUseEpochDay: Long = -1,
     /** Glass material: 0 = clear (see-through) … 1 = frosted (dense). 0.5 is the default look. */

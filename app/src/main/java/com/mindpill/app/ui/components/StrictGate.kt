@@ -57,7 +57,7 @@ val LocalLockPin = staticCompositionLocalOf<String?> { null }
  * Protection gate for any action that weakens protection (turning off blocks, Strict Lock, the
  * 18+ Shield or Uninstall Protection, raising limits, removing entries).
  *
- * Steps, in order: the breathing countdown when [enabled] (Strict Lock), then the 4-digit PIN when
+ * Steps, in order: the breathing countdown when [enabled] (Strict Lock), then the PIN or password when
  * one is set. With neither, the action runs immediately.
  */
 class StrictGate internal constructor(

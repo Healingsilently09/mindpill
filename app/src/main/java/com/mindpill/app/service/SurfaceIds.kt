@@ -29,7 +29,11 @@ object SurfaceIds {
     )
 
     /** YouTube's regular (long-form) player. Shorts use the reel_* ids above, which never match these. */
-    private val youtubeLongPlayers = listOf("watch_player", "player_fragment_container", "player_view")
+    private val youtubeLongPlayers = listOf(
+        "watch_player", "player_fragment_container", "player_view",
+        // Names used by newer YouTube versions for the watch-page player.
+        "watch_player_container", "player_container", "watch_while_player", "inline_player_container_fullscreen",
+    )
 
     fun longVideoPlayerIds(): List<String> = youtubeLongPlayers.map { "${Platform.YOUTUBE.packageName}:id/$it" }
 

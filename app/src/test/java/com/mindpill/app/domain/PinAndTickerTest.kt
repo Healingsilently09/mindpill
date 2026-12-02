@@ -27,7 +27,8 @@ class PinAndTickerTest {
         assertTrue(PinHasher.verify("1234", a) && PinHasher.verify("1234", b))
         assertFalse(a.contains("1234"))
         assertTrue(a.startsWith("pbkdf2-sha256$sep$fast$sep"))
-        assertEquals(4, a.split(sep).size)
+        assertEquals(5, a.split(sep).size) // scheme, iterations, salt, hash, kind
+        assertEquals("pin", a.split(sep).last())
     }
 
     @Test fun `default iteration count round-trips`() {
@@ -37,8 +38,10 @@ class PinAndTickerTest {
     }
 
     @Test fun `only four digit PINs are accepted`() {
-        listOf("0000", "9999", "0420").forEach { assertTrue(it, PinHasher.isValidPin(it)) }
-        listOf("", "123", "12345", "12a4", " 123", "１２３４").forEach { assertFalse(it, PinHasher.isValidPin(it)) }
+        listOf("0000", "9999", "0420", "12345", "1234567890123456", "12a4", "Study2026", "abcd").forEach { assertTrue(it, PinHasher.isValidPin(it)) }
+        listOf("", "123", "12345678901234567", " 123", "１２３４", "pass word", "päss", "ab-c").forEach { assertFalse(it, PinHasher.isValidPin(it)) }
+        assertTrue(PinHasher.isValidNumericPin("123456"))
+        assertFalse(PinHasher.isValidNumericPin("12a4"))
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -90,5 +93,24 @@ class PinAndTickerTest {
         assertEquals(Transition.NONE, g.update(false, true, false))   // events while asleep never start it
         assertEquals(Transition.START, g.update(true, true, false))   // screen on, back on Reels
         assertEquals(Transition.STOP, g.update(true, false, false))   // left the feed
+    }
+
+    @Test fun `long PINs and alphanumeric passwords hash, verify and remember their kind`() {
+        val pin = PinHasher.hash("12345678", iterations = 1_000)
+        assertTrue(PinHasher.verify("12345678", pin))
+        assertFalse(PinHasher.verify("1234567", pin))
+        assertEquals(PinHasher.Kind.PIN, PinHasher.kindOfHash(pin))
+        val password = PinHasher.hash("Focus2026", iterations = 1_000)
+        assertTrue(PinHasher.verify("Focus2026", password))
+        assertFalse(PinHasher.verify("focus2026", password)) // case matters
+        assertEquals(PinHasher.Kind.PASSWORD, PinHasher.kindOfHash(password))
+        assertFalse(PinHasher.isLegacyFourDigit(password))
+    }
+
+    @Test fun `old 4-digit PIN hashes still verify and read as PINs`() {
+        val legacy = PinHasher.hash("0420", iterations = 1_000).split('$').take(4).joinToString("$")
+        assertTrue(PinHasher.verify("0420", legacy))
+        assertEquals(PinHasher.Kind.PIN, PinHasher.kindOfHash(legacy))
+        assertTrue(PinHasher.isLegacyFourDigit(legacy))
     }
 }

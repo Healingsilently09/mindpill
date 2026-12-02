@@ -7,14 +7,17 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * Optional 4-digit Settings & Lock PIN, stored only as a salted PBKDF2-HMAC-SHA256 hash.
+ * Optional Settings & Lock secret: a 4-16 digit PIN or a 4-16 character password (letters and
+ * digits), stored only as a salted PBKDF2-HMAC-SHA256 hash.
  *
- * Encoded form: `pbkdf2-sha256$<iterations>$<salt b64>$<hash b64>`, versioned so the scheme can
- * change later. Derivation is deliberately slow (run it off the main thread); comparison is
- * constant-time.
+ * Encoded form: `pbkdf2-sha256$<iterations>$<salt b64>$<hash b64>$<kind>`, where kind is `pin` or
+ * `password` (so the right keypad or keyboard is offered). Older 4-part hashes (no kind) are
+ * 4-digit PINs and still verify. Derivation is deliberately slow (run it off the main thread);
+ * comparison is constant-time.
  */
 object PinHasher {
-    const val PIN_LENGTH = 4
+    const val MIN_LENGTH = 4
+    const val MAX_LENGTH = 16
     const val DEFAULT_ITERATIONS = 120_000
     private const val SCHEME = "pbkdf2-sha256"
     private const val SEPARATOR = '$'
@@ -23,20 +26,41 @@ object PinHasher {
     private val encoder = Base64.getEncoder().withoutPadding()
     private val decoder = Base64.getDecoder()
 
-    fun isValidPin(pin: String): Boolean = pin.length == PIN_LENGTH && pin.all { it in '0'..'9' }
+    /** What kind of secret a stored hash protects. */
+    enum class Kind(val tag: String) { PIN("pin"), PASSWORD("password") }
+
+    private fun isAsciiDigit(c: Char) = c in '0'..'9'
+    private fun isAsciiLetter(c: Char) = c in 'a'..'z' || c in 'A'..'Z'
+
+    /** 4-16 ASCII digits. */
+    fun isValidNumericPin(pin: String): Boolean = pin.length in MIN_LENGTH..MAX_LENGTH && pin.all(::isAsciiDigit)
+
+    /** 4-16 ASCII letters and/or digits (a numeric PIN is a valid secret too). */
+    fun isValidPin(pin: String): Boolean = pin.length in MIN_LENGTH..MAX_LENGTH && pin.all { isAsciiDigit(it) || isAsciiLetter(it) }
+
+    fun kindOf(secret: String): Kind = if (secret.all(::isAsciiDigit)) Kind.PIN else Kind.PASSWORD
+
+    /** The kind a stored hash was made for (older hashes without a kind are PINs). */
+    fun kindOfHash(encoded: String?): Kind {
+        val tag = encoded?.split(SEPARATOR)?.getOrNull(4) ?: return Kind.PIN
+        return Kind.entries.firstOrNull { it.tag == tag } ?: Kind.PIN
+    }
+
+    /** Whether a stored hash is an old fixed 4-digit PIN (entry can then finish by itself at 4 digits). */
+    fun isLegacyFourDigit(encoded: String?): Boolean = encoded?.split(SEPARATOR)?.size == 4
 
     fun hash(pin: String, iterations: Int = DEFAULT_ITERATIONS, random: SecureRandom = SecureRandom()): String {
-        require(isValidPin(pin)) { "PIN must be $PIN_LENGTH digits" }
+        require(isValidPin(pin)) { "Use $MIN_LENGTH-$MAX_LENGTH letters or digits" }
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val key = derive(pin, salt, iterations)
-        return listOf(SCHEME, iterations.toString(), encoder.encodeToString(salt), encoder.encodeToString(key))
+        return listOf(SCHEME, iterations.toString(), encoder.encodeToString(salt), encoder.encodeToString(key), kindOf(pin).tag)
             .joinToString(SEPARATOR.toString())
     }
 
     fun verify(pin: String, encoded: String?): Boolean {
         if (encoded == null || !isValidPin(pin)) return false
         val parts = encoded.split(SEPARATOR)
-        if (parts.size != 4 || parts[0] != SCHEME) return false
+        if (parts.size !in 4..5 || parts[0] != SCHEME) return false
         val iterations = parts[1].toIntOrNull()?.takeIf { it in 1..5_000_000 } ?: return false
         val salt = runCatching { decoder.decode(parts[2]) }.getOrNull() ?: return false
         val expected = runCatching { decoder.decode(parts[3]) }.getOrNull() ?: return false
